@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { collection, getDocs, doc, getDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch, setDoc, query, where } from 'firebase/firestore';
+import { collection, getDocs, doc, getDoc, updateDoc, deleteDoc, serverTimestamp, writeBatch, setDoc, query, where, onSnapshot, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import { useAuth } from '../context/AuthContext';
@@ -8,7 +8,6 @@ import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { parseImportFile, downloadCsvTemplate } from '../utils/bulkImport';
 import { Search, Edit2, Trash2, UserX, Check, Upload, Download, MoreVertical, ShieldAlert, UserCheck, UserPlus } from 'lucide-react';
-import { onSnapshot, orderBy } from 'firebase/firestore';
 
 export default function MembersPage() {
   const { selectedClubId, selectedClub } = useClub();
@@ -27,6 +26,8 @@ export default function MembersPage() {
   
   const [teams, setTeams] = useState([]);
   const [groups, setGroups] = useState([]);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addForm, setAddForm] = useState({ displayName: '', email: '', roles: ['Player'], teamIds: [], groupIds: [] });
 
   // Owner or Super Admin can assign Admin role
   const canAssignAdmin = selectedClubId ? (isOwnerOf(selectedClubId) || isSuperAdmin) : false;
@@ -39,20 +40,33 @@ export default function MembersPage() {
     setSelectedIds([]);
   };
 
-  const fetchClubOptions = async () => {
-    if (!selectedClubId) return;
-    try {
-      const teamsSnap = await getDocs(collection(db, 'clubs', selectedClubId, 'teams'));
-      setTeams(teamsSnap.docs.map(d => ({ id: d.id, name: d.data().name || d.id })));
-
-      const groupsSnap = await getDocs(collection(db, 'clubs', selectedClubId, 'groups'));
-      setGroups(groupsSnap.docs.map(d => ({ id: d.id, name: d.data().groupName || d.id })));
-    } catch (err) { console.error(err); }
-  };
-
-  useEffect(() => { 
-    fetchMembers(); 
-    fetchClubOptions();
+  useEffect(() => {
+    if (!selectedClubId) {
+      setMembers([]);
+      setTeams([]);
+      setGroups([]);
+      return;
+    }
+    const unsubMembers = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'members'),
+      (snap) => setMembers(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      (err) => console.error('Members listener error:', err)
+    );
+    const unsubTeams = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'teams'),
+      (snap) => setTeams(snap.docs.map(d => ({ id: d.id, name: d.data().name || d.id }))),
+      (err) => console.error('Teams listener error:', err)
+    );
+    const unsubGroups = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'groups'),
+      (snap) => setGroups(snap.docs.map(d => ({ id: d.id, name: d.data().groupName || d.id }))),
+      (err) => console.error('Groups listener error:', err)
+    );
+    return () => {
+      unsubMembers();
+      unsubTeams();
+      unsubGroups();
+    };
   }, [selectedClubId]);
 
   useEffect(() => {
@@ -297,11 +311,97 @@ export default function MembersPage() {
       }
 
       await updateDoc(doc(db, 'clubs', selectedClubId, 'members', editing.id), data);
-      await syncUserMembership(editing.id, form.roles);
+
+      // Sync memberIds on teams and groups docs
+      const prevTeams = editing.teamIds || [];
+      const nextTeams = form.teamIds || [];
+      const prevGroups = editing.groupIds || [];
+      const nextGroups = form.groupIds || [];
+
+      const syncBatch = writeBatch(db);
+      let hasSyncOps = false;
+      nextTeams.filter(id => !prevTeams.includes(id)).forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'teams', id), { memberIds: arrayUnion(editing.id), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      prevTeams.filter(id => !nextTeams.includes(id)).forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'teams', id), { memberIds: arrayRemove(editing.id), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      nextGroups.filter(id => !prevGroups.includes(id)).forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'groups', id), { memberIds: arrayUnion(editing.id), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      prevGroups.filter(id => !nextGroups.includes(id)).forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'groups', id), { memberIds: arrayRemove(editing.id), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      if (hasSyncOps) {
+        await syncBatch.commit().catch(err => console.warn('Team/group memberIds sync warning:', err));
+      }
+
+      await syncUserMembership(editing.id, form.roles, { teamIds: nextTeams, groupIds: nextGroups });
 
       await fetchMembers();
       setEditing(null);
     } catch (err) { alert(err.message); }
+    setSaving(false);
+  };
+
+  const handleAddSingleMember = async () => {
+    if (!selectedClubId) return;
+    const displayName = (addForm.displayName || '').trim();
+    const email = (addForm.email || '').trim().toLowerCase();
+    if (!displayName) return alert('Display name is required.');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return alert('Please enter a valid email address.');
+    if (!addForm.roles || addForm.roles.length === 0) return alert('Please select at least one role.');
+
+    setSaving(true);
+    try {
+      const userSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
+      const userId = userSnap.empty ? email : userSnap.docs[0].id;
+      const roles = addForm.roles;
+      const primaryRole = roles.includes('Owner') ? 'Owner' : (roles.includes('Admin') ? 'Admin' : roles[0]);
+      const teamIds = addForm.teamIds || [];
+      const groupIds = Array.from(new Set([...buildGroupIds(primaryRole, teamIds), ...(addForm.groupIds || [])]));
+
+      await setDoc(doc(db, 'clubs', selectedClubId, 'members', userId), {
+        uid: userId,
+        userId,
+        displayName,
+        email,
+        role: primaryRole,
+        roles,
+        teamIds,
+        groupIds,
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+
+      const syncBatch = writeBatch(db);
+      let hasSyncOps = false;
+      teamIds.forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'teams', id), { memberIds: arrayUnion(userId), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      (addForm.groupIds || []).forEach(id => {
+        syncBatch.update(doc(db, 'clubs', selectedClubId, 'groups', id), { memberIds: arrayUnion(userId), updatedAt: serverTimestamp() });
+        hasSyncOps = true;
+      });
+      if (hasSyncOps) {
+        await syncBatch.commit().catch(err => console.warn('Team/group memberIds sync warning:', err));
+      }
+
+      if (!userSnap.empty) {
+        await syncUserMembership(userId, roles, { teamIds, groupIds });
+      }
+
+      setAddModalOpen(false);
+      setAddForm({ displayName: '', email: '', roles: ['Player'], teamIds: [], groupIds: [] });
+      await fetchMembers();
+    } catch (err) {
+      alert('Failed to add member: ' + err.message);
+    }
     setSaving(false);
   };
 
@@ -479,6 +579,15 @@ export default function MembersPage() {
       <div className="page-header">
         <div><h1>Members & Players</h1><p>Bulk manage club roster and roles</p></div>
         <div className="page-actions flex gap-sm">
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              setAddForm({ displayName: '', email: '', roles: ['Player'], teamIds: [], groupIds: [] });
+              setAddModalOpen(true);
+            }}
+          >
+            <UserPlus size={16} /> Add Member
+          </button>
           <button className="btn btn-outline" onClick={() => fileInputRef.current?.click()} disabled={importing}>
             <Upload size={16} /> {importing ? 'Importing...' : 'Bulk Import'}
           </button>
@@ -674,6 +783,80 @@ export default function MembersPage() {
           <button className="btn btn-outline" onClick={() => setShowTransferModal(false)}>Cancel</button>
           <button className="btn btn-danger" onClick={handleTransferOwnership} disabled={!newOwnerId || saving}>
             {saving ? 'Transferring...' : 'Transfer Ownership & Demote'}
+          </button>
+        </div>
+      </Modal>
+
+      <Modal open={addModalOpen} onClose={() => setAddModalOpen(false)} title="Add Club Member">
+        <div className="form-group">
+          <label>Full Name *</label>
+          <input
+            className="form-control"
+            placeholder="e.g. Alex Taylor"
+            value={addForm.displayName}
+            onChange={e => setAddForm({ ...addForm, displayName: e.target.value })}
+          />
+        </div>
+        <div className="form-group">
+          <label>Email Address *</label>
+          <input
+            type="email"
+            className="form-control"
+            placeholder="e.g. alex@example.com"
+            value={addForm.email}
+            onChange={e => setAddForm({ ...addForm, email: e.target.value })}
+          />
+        </div>
+        <div className="form-group">
+          <label>Assign Roles *</label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 8 }}>
+            {rolesList.map(r => {
+              const active = addForm.roles.includes(r);
+              const disabled = r === 'Admin' && !canAssignAdmin;
+              return (
+                <div
+                  key={r}
+                  className={`role-select-card ${active ? 'active' : ''}`}
+                  style={{ opacity: disabled ? 0.5 : 1, cursor: disabled ? 'not-allowed' : 'pointer', padding: '10px', flexDirection: 'row', justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    if (disabled) return;
+                    setAddForm(prev => ({
+                      ...prev,
+                      roles: prev.roles.includes(r) ? prev.roles.filter(x => x !== r) : [...prev.roles, r]
+                    }));
+                  }}
+                >
+                  <div style={{ width: 18, height: 18, border: '2px solid var(--border)', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? 'var(--primary)' : '#fff', borderColor: active ? 'var(--primary)' : 'var(--border)' }}>
+                    {active && <Check size={14} color="#fff" />}
+                  </div>
+                  <span style={{ marginLeft: 8 }}>{r}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="form-group" style={{ marginTop: 16 }}>
+          <label style={{ display: 'block', marginBottom: 6 }}>Assign to Teams</label>
+          <MultiSelect
+            options={teams}
+            selectedValues={addForm.teamIds}
+            onChange={vals => setAddForm({ ...addForm, teamIds: vals })}
+            placeholder="Select teams..."
+          />
+        </div>
+        <div className="form-group" style={{ marginTop: 16 }}>
+          <label style={{ display: 'block', marginBottom: 6 }}>Assign to Groups</label>
+          <MultiSelect
+            options={groups}
+            selectedValues={addForm.groupIds}
+            onChange={vals => setAddForm({ ...addForm, groupIds: vals })}
+            placeholder="Select groups..."
+          />
+        </div>
+        <div className="form-actions" style={{ marginTop: 24 }}>
+          <button className="btn btn-outline" onClick={() => setAddModalOpen(false)}>Cancel</button>
+          <button className="btn btn-primary" onClick={handleAddSingleMember} disabled={saving}>
+            {saving ? 'Adding Member…' : 'Add Member'}
           </button>
         </div>
       </Modal>

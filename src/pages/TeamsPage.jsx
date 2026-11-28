@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { collection, doc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, orderBy, query, arrayUnion, arrayRemove } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, orderBy, query, arrayUnion, arrayRemove, onSnapshot } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import ClubSelector from '../components/ClubSelector';
@@ -44,9 +44,30 @@ export default function TeamsPage() {
     }
   };
 
-  useEffect(() => { 
-    fetch(); 
-    fetchMembers();
+  useEffect(() => {
+    if (!selectedClubId) {
+      setTeams([]);
+      setMembers([]);
+      return;
+    }
+    const unsubTeams = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'teams'),
+      (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        setTeams(list);
+      },
+      () => fetch()
+    );
+    const unsubMembers = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'members'),
+      (snap) => setMembers(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
+      () => fetchMembers()
+    );
+    return () => {
+      unsubTeams();
+      unsubMembers();
+    };
   }, [selectedClubId]);
 
   const filtered = teams.filter(t =>
@@ -80,6 +101,7 @@ export default function TeamsPage() {
         name: form.name,
         ageGroup: form.ageGroup,
         description: form.description,
+        memberIds: form.memberIds || [],
         updatedAt: serverTimestamp(),
       };
 

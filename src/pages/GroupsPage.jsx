@@ -9,6 +9,7 @@ import {
   serverTimestamp,
   orderBy,
   query,
+  onSnapshot,
 } from "firebase/firestore";
 import { db } from "../config/firebase";
 import { useClub } from "../context/ClubContext";
@@ -39,7 +40,19 @@ export default function GroupsPage() {
   };
 
   useEffect(() => {
-    fetch();
+    if (!selectedClubId) {
+      setGroups([]);
+      return;
+    }
+    return onSnapshot(
+      collection(db, "clubs", selectedClubId, "groups"),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => String(a.groupName || "").localeCompare(String(b.groupName || "")));
+        setGroups(list);
+      },
+      () => fetch()
+    );
   }, [selectedClubId]);
 
   const filtered = groups.filter((g) =>

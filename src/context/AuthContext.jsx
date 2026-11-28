@@ -118,8 +118,6 @@ export function AuthProvider({ children }) {
     if (adminIds.length === 0 && !isSuper) {
       setPortalMode('user');
       setIsPinVerified(true);
-    } else if (portalModeRef.current === 'user') {
-      setIsPinVerified(true);
     }
   }, [setPortalMode]);
 
@@ -275,13 +273,19 @@ export function AuthProvider({ children }) {
   const login = async (email, password, bypassPinForNormal = false) => {
     setAuthError(null);
     const normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return false;
+    }
+    if (!password) {
+      setAuthError('Please enter your password.');
+      return false;
+    }
     const isSuper = SUPER_ADMIN_EMAILS.includes(normalizedEmail) && password === SUPER_ADMIN_PASSWORD;
 
     try {
-      if (bypassPinForNormal) {
-        setIsPinVerified(true);
-      }
-      const credential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+      setIsPinVerified(Boolean(bypassPinForNormal));
+      await signInWithEmailAndPassword(auth, normalizedEmail, password);
       return true;
     } catch (error) {
       if (isSuper && (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential')) {
@@ -456,15 +460,20 @@ export function AuthProvider({ children }) {
   };
 
   // Join a club with invite code
-  const joinClubWithCode = async (code, overrideUser = null, overrideProfile = null) => {
+  const joinClubWithCode = async (code, overrideUser = null, overrideProfile = null, overrideRole = 'Player', silent = false) => {
     const activeUser = overrideUser || user || auth.currentUser;
     const activeProfile = overrideProfile || profile;
     if (!activeUser) {
-      alert('Authentication required. Please sign in or complete registration.');
+      const msg = 'Authentication required. Please sign in or complete registration.';
+      setAuthError(msg);
+      if (!silent) alert(msg);
       return false;
     }
     try {
       const normalizedCode = code.toUpperCase().trim();
+      if (!normalizedCode || normalizedCode.length < 4) {
+        throw new Error('Please enter a valid invite code.');
+      }
       const clubsSnap = await getDocs(collection(db, 'clubs'));
       let targetClub = null;
       let matchedInvite = null;
@@ -499,7 +508,7 @@ export function AuthProvider({ children }) {
         throw new Error('Invalid invite code. Please check and try again.');
       }
 
-      const assignedRole = matchedInvite?.role || 'Player';
+      const assignedRole = matchedInvite?.role || overrideRole || 'Player';
 
       // Update profile
       const updatedMemberships = [...getNormalizedMemberships(activeProfile)];
@@ -538,7 +547,8 @@ export function AuthProvider({ children }) {
       applyUserProfile({ ...(activeProfile || {}), uid: activeUser.uid, clubMemberships: updatedMemberships }, activeUser);
       return targetClub;
     } catch (err) {
-      alert(err.message);
+      setAuthError(err.message);
+      if (!silent) alert(err.message);
       return false;
     }
   };

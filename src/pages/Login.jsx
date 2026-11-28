@@ -24,18 +24,27 @@ export default function Login() {
   const [fullName, setFullName] = useState('');
   const [signupEmail, setSignupEmail] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
+  const [showPin, setShowPin] = useState(false);
   const [phone, setPhone] = useState('');
   const [selectedRole, setSelectedRole] = useState('Player'); // 'Player', 'Coach', 'Parent', 'Club Owner'
   const [inviteCode, setInviteCode] = useState('');
   const [newClubName, setNewClubName] = useState('');
   const [newClubSport, setNewClubSport] = useState('Soccer');
   const [newClubLocation, setNewClubLocation] = useState('');
+  const [signupCreatedAuth, setSignupCreatedAuth] = useState(null);
 
-  const { login, signUp, resetPassword, joinClubWithCode, createClubOnboarding, profile, isSuperAdmin, isPinVerified, verifyPin, authError, setAuthError, setPortalMode } = useAuth();
+  const {
+    login, signUp, logout, resetPassword, joinClubWithCode, createClubOnboarding,
+    user, profile, adminClubIds, isSuperAdmin, isPinVerified, verifyPin,
+    authError, setAuthError, setPortalMode
+  } = useAuth();
   const navigate = useNavigate();
 
   const handleSignIn = async (e) => {
     e.preventDefault();
+    setAuthError(null);
     setLoading(true);
     setLoadingMessage(portalType === 'admin' ? 'Verifying admin credentials...' : 'Connecting to workspace...');
     
@@ -44,19 +53,24 @@ export default function Login() {
         const ok = await login(email.trim(), password, false);
         if (ok) {
           setLoadingMessage('Credentials accepted. Preparing security check...');
-          // Keep loading until AuthContext useEffect transitions to 'pin' or dashboard
         } else {
           setLoading(false);
           setLoadingMessage('');
         }
       } else {
-        const ok = verifyPin(pin);
+        if (!pin.trim()) {
+          setAuthError('Please enter the Security PIN.');
+          setLoading(false);
+          setLoadingMessage('');
+          return;
+        }
+        const ok = verifyPin(pin.trim());
         if (ok) {
           setLoadingMessage('PIN verified. Opening Admin Dashboard...');
           setPortalMode('admin');
           navigate('/dashboard');
         } else {
-          alert('Invalid Security PIN. Please try again.');
+          setAuthError('Invalid Security PIN. Please check and try again.');
           setLoading(false);
           setLoadingMessage('');
         }
@@ -77,12 +91,14 @@ export default function Login() {
 
   const handleForgotPassword = async (e) => {
     e.preventDefault();
-    if (!forgotEmail.trim()) {
-      alert('Please enter your email address.');
+    setAuthError(null);
+    const trimmed = forgotEmail.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setAuthError('Please enter a valid email address.');
       return;
     }
     setForgotLoading(true);
-    const ok = await resetPassword(forgotEmail.trim());
+    const ok = await resetPassword(trimmed);
     if (ok) {
       setForgotSuccess(true);
     }
@@ -91,32 +107,55 @@ export default function Login() {
 
   const handleSignUpStep1 = (e) => {
     e.preventDefault();
-    if (!fullName || !signupEmail || !signupPassword) {
-      alert('Please fill out all required fields.');
+    setAuthError(null);
+    const trimmedName = fullName.trim();
+    const trimmedEmail = signupEmail.trim();
+    if (trimmedName.length < 2) {
+      setAuthError('Please enter your full name (at least 2 characters).');
+      return;
+    }
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+    if (!signupPassword || signupPassword.length < 6) {
+      setAuthError('Password must be at least 6 characters.');
+      return;
+    }
+    if (signupPassword !== confirmPassword) {
+      setAuthError('Passwords do not match. Please re-enter.');
       return;
     }
     setSignupStep(2);
   };
 
   const handleSignUpStep2 = () => {
+    setAuthError(null);
     setSignupStep(3);
   };
 
   const handleSignUpSubmit = async (e) => {
     e.preventDefault();
+    setAuthError(null);
+
+    if (selectedRole === 'Club Owner' && !newClubName.trim()) {
+      setAuthError('Please enter your club name.');
+      return;
+    }
+
     setLoading(true);
     setLoadingMessage('Configuring account & synced profile...');
     
     try {
-      const res = await signUp(signupEmail.trim(), signupPassword, fullName, phone, selectedRole);
+      // Reuse created auth account if retrying Step 3 after an invalid invite code
+      const res = signupCreatedAuth || (user && user.email?.toLowerCase() === signupEmail.trim().toLowerCase()
+        ? { user, profile }
+        : await signUp(signupEmail.trim(), signupPassword, fullName.trim(), phone.trim(), selectedRole));
+
       if (res && res.user) {
+        setSignupCreatedAuth(res);
+
         if (selectedRole === 'Club Owner') {
-          if (!newClubName.trim()) {
-            alert('Please specify your club name.');
-            setLoading(false);
-            setLoadingMessage('');
-            return;
-          }
           setLoadingMessage('Creating club workspace...');
           const clubId = await createClubOnboarding(newClubName.trim(), newClubSport, newClubLocation.trim(), res.user, res.profile);
           if (clubId) {
@@ -125,6 +164,7 @@ export default function Login() {
             navigate('/dashboard');
             return;
           } else {
+            setAuthError('Failed to create club. Please try again.');
             setLoading(false);
             setLoadingMessage('');
             return;
@@ -132,13 +172,17 @@ export default function Login() {
         } else {
           if (inviteCode.trim()) {
             setLoadingMessage('Validating invite code & joining club...');
-            const club = await joinClubWithCode(inviteCode.trim(), res.user, res.profile);
+            const club = await joinClubWithCode(inviteCode.trim(), res.user, res.profile, selectedRole, true);
             if (club) {
               setLoadingMessage('Joined club successfully! Redirecting...');
               setPortalMode('user');
               navigate('/dashboard');
               return;
             }
+            // Stay on Step 3 so user can fix or clear the invite code
+            setLoading(false);
+            setLoadingMessage('');
+            return;
           }
           // If no code entered or skipped, proceed to workspace
           setLoadingMessage('Profile ready! Entering workspace...');
@@ -148,15 +192,25 @@ export default function Login() {
         }
       }
     } catch (err) {
-      alert(err.message || 'Onboarding failed.');
+      setAuthError(err.message || 'Onboarding failed.');
     }
     setLoading(false);
     setLoadingMessage('');
   };
 
   useEffect(() => {
-    if (profile && !(activeTab === 'signup' && loading)) {
+    if (profile && !(activeTab === 'signup' && (loading || signupCreatedAuth))) {
       if (portalType === 'admin') {
+        const hasAdminAccess = isSuperAdmin || (Array.isArray(adminClubIds) && adminClubIds.length > 0);
+        if (!hasAdminAccess) {
+          logout();
+          setStep('login');
+          setPin('');
+          setLoading(false);
+          setLoadingMessage('');
+          setAuthError('This account does not have Owner or Club Admin privileges. Please sign in via the Member Portal.');
+          return;
+        }
         if (!isPinVerified) {
           setStep('pin');
           setLoading(false);
@@ -172,7 +226,7 @@ export default function Login() {
         navigate('/dashboard');
       }
     }
-  }, [profile, isPinVerified, navigate, portalType, activeTab, loading]);
+  }, [profile, adminClubIds, isSuperAdmin, isPinVerified, navigate, portalType, activeTab, loading, signupCreatedAuth, logout, setAuthError, setPortalMode]);
 
   return (
     <div className="login-page-premium" style={{
@@ -257,7 +311,7 @@ export default function Login() {
             border: '1px solid rgba(255, 255, 255, 0.05)'
           }}>
             <button
-              onClick={() => { setActiveTab('signin'); setSignupStep(1); }}
+              onClick={() => { setActiveTab('signin'); setSignupStep(1); setAuthError(null); }}
               style={{
                 flex: 1,
                 padding: '12px',
@@ -275,7 +329,7 @@ export default function Login() {
               Sign In
             </button>
             <button
-              onClick={() => { setActiveTab('signup'); }}
+              onClick={() => { setActiveTab('signup'); setAuthError(null); }}
               style={{
                 flex: 1,
                 padding: '12px',
@@ -308,7 +362,7 @@ export default function Login() {
                   marginBottom: '24px'
                 }}>
                   <div
-                    onClick={() => setPortalType('user')}
+                    onClick={() => { setPortalType('user'); setAuthError(null); }}
                     style={{
                       padding: '16px',
                       borderRadius: '16px',
@@ -324,7 +378,7 @@ export default function Login() {
                     <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>Players, Coaches, Parents</div>
                   </div>
                   <div
-                    onClick={() => setPortalType('admin')}
+                    onClick={() => { setPortalType('admin'); setAuthError(null); }}
                     style={{
                       padding: '16px',
                       borderRadius: '16px',
@@ -475,9 +529,14 @@ export default function Login() {
                 <p style={{ color: '#94a3b8', fontSize: '13px', marginBottom: '24px', lineHeight: 1.5 }}>
                   Please enter the secure administrative access PIN to unlock full manager controls.
                 </p>
+                {authError && (
+                  <div style={{ padding: '12px 16px', background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '12px', color: '#fca5a5', fontSize: '13px', marginBottom: '18px', textAlign: 'center', fontWeight: 500 }}>
+                    {authError}
+                  </div>
+                )}
                 <div style={{ marginBottom: '24px', position: 'relative' }}>
                   <input
-                    type="password"
+                    type={showPin ? 'text' : 'password'}
                     placeholder="••••••••"
                     value={pin}
                     onChange={e => setPin(e.target.value)}
@@ -485,7 +544,7 @@ export default function Login() {
                     autoFocus
                     style={{
                       width: '100%',
-                      padding: '16px',
+                      padding: '16px 48px 16px 48px',
                       borderRadius: '14px',
                       border: '1px solid rgba(255, 255, 255, 0.1)',
                       background: 'rgba(255, 255, 255, 0.05)',
@@ -497,6 +556,22 @@ export default function Login() {
                       boxSizing: 'border-box'
                     }}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin(!showPin)}
+                    style={{
+                      position: 'absolute',
+                      right: '16px',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      border: 'none',
+                      background: 'none',
+                      color: '#64748b',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {showPin ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
                 </div>
                 <button
                   type="submit"
@@ -536,7 +611,12 @@ export default function Login() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.location.reload()}
+                  onClick={async () => {
+                    await logout();
+                    setStep('login');
+                    setPin('');
+                    setAuthError(null);
+                  }}
                   style={{
                     width: '100%',
                     padding: '14px',
@@ -550,7 +630,7 @@ export default function Login() {
                     marginTop: '12px'
                   }}
                 >
-                  Cancel
+                  Cancel & Switch Account
                 </button>
               </div>
             )}
@@ -846,17 +926,56 @@ export default function Login() {
                   />
                 </div>
 
-                <div style={{ marginBottom: '24px', position: 'relative' }}>
+                <div style={{ marginBottom: '16px', position: 'relative' }}>
                   <Lock size={18} style={{ position: 'absolute', left: '16px', top: '16px', color: '#64748b' }} />
                   <input
-                    type="password"
+                    type={showSignupPassword ? 'text' : 'password'}
                     placeholder="Password (Min. 6 chars)"
                     value={signupPassword}
                     onChange={e => setSignupPassword(e.target.value)}
                     required
+                    minLength={6}
                     style={{
                       width: '100%',
-                      padding: '16px 16px 16px 48px',
+                      padding: '16px 48px 16px 48px',
+                      borderRadius: '14px',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      background: 'rgba(255, 255, 255, 0.03)',
+                      color: '#ffffff',
+                      fontSize: '14px',
+                      outline: 'none',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignupPassword(!showSignupPassword)}
+                    style={{
+                      position: 'absolute',
+                      right: '16px',
+                      top: '16px',
+                      border: 'none',
+                      background: 'none',
+                      color: '#64748b',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {showSignupPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+
+                <div style={{ marginBottom: '24px', position: 'relative' }}>
+                  <Lock size={18} style={{ position: 'absolute', left: '16px', top: '16px', color: '#64748b' }} />
+                  <input
+                    type={showSignupPassword ? 'text' : 'password'}
+                    placeholder="Confirm Password"
+                    value={confirmPassword}
+                    onChange={e => setConfirmPassword(e.target.value)}
+                    required
+                    minLength={6}
+                    style={{
+                      width: '100%',
+                      padding: '16px 48px 16px 48px',
                       borderRadius: '14px',
                       border: '1px solid rgba(255, 255, 255, 0.08)',
                       background: 'rgba(255, 255, 255, 0.03)',

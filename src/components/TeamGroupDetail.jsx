@@ -10,7 +10,8 @@ import {
   arrayUnion, 
   serverTimestamp,
   query,
-  orderBy
+  orderBy,
+  onSnapshot
 } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { 
@@ -141,8 +142,46 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
   };
 
   useEffect(() => {
-    fetchMembers();
-  }, [item.id, selectedClubId]);
+    if (!selectedClubId || !item?.id) return;
+    setLoading(true);
+    const colName = itemType === 'team' ? 'teams' : 'groups';
+    const unsubItem = onSnapshot(
+      doc(db, 'clubs', selectedClubId, colName, item.id),
+      (snap) => {
+        if (snap.exists()) {
+          setCurrentItem({ id: snap.id, ...snap.data() });
+        }
+      },
+      (err) => console.error('Team/Group doc listener error:', err)
+    );
+    const unsubMembers = onSnapshot(
+      collection(db, 'clubs', selectedClubId, 'members'),
+      (snap) => {
+        const allMems = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        setAllClubMembers(allMems);
+        setLoading(false);
+      },
+      (err) => {
+        console.error('Members listener error:', err);
+        setLoading(false);
+      }
+    );
+    return () => {
+      unsubItem();
+      unsubMembers();
+    };
+  }, [item?.id, itemType, selectedClubId]);
+
+  useEffect(() => {
+    const targetId = currentItem?.id || item?.id;
+    const filtered = allClubMembers.filter(m => {
+      if (itemType === 'team') {
+        return m.teamIds?.includes(targetId) || currentItem?.memberIds?.includes(m.id);
+      }
+      return m.groupIds?.includes(targetId) || currentItem?.memberIds?.includes(m.id);
+    });
+    setMembers(filtered);
+  }, [allClubMembers, currentItem, item?.id, itemType]);
 
   const fetchTabData = async () => {
     setLoadingTab(true);
@@ -445,19 +484,32 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
     if (selectedNewMembers.length === 0) return;
     setSavingMembers(true);
     try {
+      const targetId = currentItem?.id || item.id;
+      const colName = itemType === 'team' ? 'teams' : 'groups';
       const { writeBatch } = await import('firebase/firestore');
       const batch = writeBatch(db);
 
       selectedNewMembers.forEach(memberId => {
         const ref = doc(db, 'clubs', selectedClubId, 'members', memberId);
         if (itemType === 'team') {
-          batch.update(ref, { teamIds: arrayUnion(item.id), updatedAt: serverTimestamp() });
+          batch.update(ref, { teamIds: arrayUnion(targetId), updatedAt: serverTimestamp() });
         } else {
-          batch.update(ref, { groupIds: arrayUnion(item.id), updatedAt: serverTimestamp() });
+          batch.update(ref, { groupIds: arrayUnion(targetId), updatedAt: serverTimestamp() });
         }
       });
 
+      batch.update(doc(db, 'clubs', selectedClubId, colName, targetId), {
+        memberIds: arrayUnion(...selectedNewMembers),
+        updatedAt: serverTimestamp(),
+      });
+
       await batch.commit();
+      const nextMemberIds = Array.from(new Set([...(currentItem?.memberIds || []), ...selectedNewMembers]));
+      const updatedItem = { ...currentItem, memberIds: nextMemberIds };
+      setCurrentItem(updatedItem);
+      if (typeof onItemUpdated === 'function') {
+        onItemUpdated(updatedItem);
+      }
       await fetchMembers();
       setAddModalOpen(false);
       setSelectedNewMembers([]);
@@ -1104,9 +1156,22 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                             onClick={async () => {
                               if (!window.confirm(`Remove ${m.displayName || m.name} from this team?`)) return;
                               if (m.id) {
-                                await updateDoc(doc(db, 'clubs', selectedClubId, 'members', m.id), {
-                                  teamIds: arrayRemove(item.id)
-                                });
+                                const targetId = currentItem?.id || item.id;
+                                const colName = itemType === 'team' ? 'teams' : 'groups';
+                                await Promise.all([
+                                  updateDoc(doc(db, 'clubs', selectedClubId, 'members', m.id), {
+                                    ...(itemType === 'team' ? { teamIds: arrayRemove(targetId) } : { groupIds: arrayRemove(targetId) }),
+                                    updatedAt: serverTimestamp(),
+                                  }),
+                                  updateDoc(doc(db, 'clubs', selectedClubId, colName, targetId), {
+                                    memberIds: arrayRemove(m.id),
+                                    updatedAt: serverTimestamp(),
+                                  }).catch(() => {}),
+                                ]);
+                                const nextMemberIds = (currentItem?.memberIds || []).filter(id => id !== m.id);
+                                const updatedItem = { ...currentItem, memberIds: nextMemberIds };
+                                setCurrentItem(updatedItem);
+                                if (typeof onItemUpdated === 'function') onItemUpdated(updatedItem);
                                 fetchMembers();
                               }
                             }}
