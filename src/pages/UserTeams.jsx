@@ -15,6 +15,8 @@ import Modal from '../components/Modal';
 import { trainingService, DESIGN_TOKENS } from '../services/trainingService';
 import { complianceService } from '../services/complianceService';
 
+const cleanText = (val) => String(val || '').replace(/â€“/g, '–').replace(/â€”/g, '—').replace(/â€¢/g, '•');
+
 const STAFF_ROLES = [
   'Coach',
   'Assistant Coach',
@@ -834,7 +836,7 @@ export default function UserTeams() {
                           {formatPrettyDate(nextSession.scheduledAt)}
                         </div>
                         <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '16px' }}>
-                          {nextSession.location || 'Main Oval'}
+                          {cleanText(nextSession.location || 'Main Oval')}
                         </div>
                         <button
                           onClick={() => setSessionDetailModal(nextSession)}
@@ -861,7 +863,7 @@ export default function UserTeams() {
                           {formatMatchDate(nextMatch.date, nextMatch.time)}
                         </div>
                         <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '16px' }}>
-                          {nextMatch.opponent ? `vs ${nextMatch.opponent} • ${nextMatch.venue || 'Main Oval'}` : (nextMatch.location || 'Venue TBA')}
+                          {cleanText(nextMatch.opponent ? `vs ${nextMatch.opponent} • ${nextMatch.venue || nextMatch.location || 'Main Oval'}` : (nextMatch.location || nextMatch.venue || 'Venue TBA'))}
                         </div>
                         <button
                           onClick={() => setActiveTab('matches')}

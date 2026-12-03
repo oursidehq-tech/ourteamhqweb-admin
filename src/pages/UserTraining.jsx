@@ -288,7 +288,7 @@ export default function UserTraining() {
         sharedWithGroupIds: sharedGroups.filter(g => typeof g === 'object' ? g.id : false).map(g => g.id),
         sharedWithLabels: [...sharedUsers.map(u => typeof u === 'object' ? u.name : u), ...sharedGroups.map(g => typeof g === 'object' ? g.name : g)],
         sessionTeamId: selectedSessionTeamId || null,
-        sessionTeamName: selectedTeam?.name || 'U17 Nev Blair',
+        sessionTeamName: selectedTeam?.name || '',
         createdBy: user.uid,
         createdByName: profile?.displayName || 'Coach',
         updatedAt: serverTimestamp()
@@ -348,7 +348,7 @@ export default function UserTraining() {
         planId: targetPlanId,
         planTitle: planTitle.trim(),
         teamId: selectedSessionTeamId,
-        teamName: selectedTeam?.name || 'U17 Nev Blair',
+        teamName: selectedTeam?.name || '',
         scheduledAt: scheduledDateTime,
         location: scheduleForm.location,
         createdBy: user.uid

@@ -24,7 +24,10 @@ import DataTable from './DataTable';
 import Modal from './Modal';
 import MultiSelect from './MultiSelect';
 import { trainingService, DESIGN_TOKENS } from '../services/trainingService';
+import { complianceService } from '../services/complianceService';
 import { useAuth } from '../context/AuthContext';
+
+const cleanText = (val) => String(val || '').replace(/â€“/g, '–').replace(/â€”/g, '—').replace(/â€¢/g, '•');
 
 const STAFF_ROLES = [
   { key: 'coach', role: 'Coach', nameField: 'coachName', idField: 'coachId' },
@@ -55,6 +58,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
     trainingSessions: []
   });
   const [loadingTab, setLoadingTab] = useState(false);
+  const [complianceRecords, setComplianceRecords] = useState([]);
 
   // Updates Subtab: 'published' | 'drafts'
   const [updatesSubTab, setUpdatesSubTab] = useState('published');
@@ -186,21 +190,24 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
   const fetchTabData = async () => {
     setLoadingTab(true);
     try {
-      const [postsSnap, matchesSnap, tasksSnap, eventsSnap, sessionsSnap] = await Promise.all([
+      const [postsSnap, matchesSnap, tasksSnap, eventsSnap, sessionsSnap, complianceList] = await Promise.all([
         getDocs(query(collection(db, 'clubs', selectedClubId, 'posts'), orderBy('createdAt', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'posts'))),
         getDocs(collection(db, 'clubs', selectedClubId, 'leagueFixtures')).catch(() => ({ docs: [] })),
         getDocs(collection(db, 'clubs', selectedClubId, 'tasks')).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'clubs', selectedClubId, 'events'), orderBy('date', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'events'))),
-        getDocs(query(collection(db, 'clubs', selectedClubId, 'trainingSessions'), orderBy('scheduledAt', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'trainingSessions')))
+        getDocs(query(collection(db, 'clubs', selectedClubId, 'trainingSessions'), orderBy('scheduledAt', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'trainingSessions'))),
+        complianceService.getStaffCompliance(selectedClubId).catch(() => [])
       ]);
 
+      setComplianceRecords(complianceList || []);
       const allPosts = postsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       const allMatches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       const allTasks = tasksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      const allEvents = eventsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const allEvents = eventsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(e => e.isDeleted !== true);
       const allSessions = sessionsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(s => s.isDeleted !== true);
 
       const teamName = item.name || item.groupName || '';
+      const teamNameLower = teamName.toLowerCase();
 
       const filteredPosts = allPosts.filter(d => 
         d.teamIds?.includes(item.id) || d.groupIds?.includes(item.id) || d.teamId === item.id || d.groupId === item.id || (d.audience && d.audience.includes(teamName))
@@ -215,11 +222,19 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
       );
 
       const filteredEvents = allEvents.filter(d => 
-        d.teamIds?.includes(item.id) || d.groupIds?.includes(item.id) || d.teamId === item.id || d.groupId === item.id || d.assignedGroupId === item.id || (d.title && d.title.includes(teamName))
+        d.teamIds?.includes(item.id) ||
+        d.groupIds?.includes(item.id) ||
+        d.teamId === item.id ||
+        d.groupId === item.id ||
+        d.assignedGroupId === item.id ||
+        (Array.isArray(d.assignedGroupIds) && d.assignedGroupIds.includes(item.id)) ||
+        d.homeTeamId === item.id ||
+        d.awayTeamId === item.id ||
+        (teamNameLower && d.title && d.title.toLowerCase().includes(teamNameLower))
       );
 
       const filteredSessions = allSessions.filter(d => 
-        d.teamId === item.id || d.teamName === teamName
+        d.teamId === item.id || (!d.teamId && d.teamName === teamName) || d.teamName === teamName
       );
 
       setTabData({
@@ -309,14 +324,63 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
     return (tabData.posts || []).filter(p => updatesSubTab === 'published' ? p.status !== 'draft' : p.status === 'draft');
   }, [tabData.posts, updatesSubTab]);
 
+  const getStaffComplianceStatus = (staffId, staffName) => {
+    if (!staffName) {
+      return { indicator: 'unassigned', label: 'Not assigned', color: '#94A3B8', bg: '#F1F5F9' };
+    }
+    const nameLower = String(staffName).trim().toLowerCase();
+    const records = complianceRecords.filter(c =>
+      (staffId && (c.uid === staffId || c.memberId === staffId || c.userId === staffId)) ||
+      (nameLower && String(c.name || c.memberName || '').trim().toLowerCase() === nameLower)
+    );
+    if (records.length === 0) {
+      return { indicator: 'amber', label: 'Action needed', color: '#D97706', bg: '#FEF3C7' };
+    }
+    const statuses = records.map(r => complianceService.calculateStatus(r, r));
+    if (statuses.some(s => ['Expired', 'Missing', 'Rejected'].includes(s))) {
+      return { indicator: 'red', label: 'Not compliant', color: '#DC2626', bg: '#FEE2E2' };
+    }
+    if (statuses.some(s => ['Expiring soon', 'Pending review'].includes(s))) {
+      return { indicator: 'amber', label: 'Action needed', color: '#D97706', bg: '#FEF3C7' };
+    }
+    return { indicator: 'green', label: 'Compliant', color: '#059669', bg: '#DCFCE7' };
+  };
+
   // Staff list for Admin Overview
   const adminStaffList = useMemo(() => {
-    return STAFF_ROLES.map((sr) => ({
-      ...sr,
-      name: currentItem?.[sr.nameField] || null,
-      status: currentItem?.[sr.nameField] ? 'green' : 'unassigned',
-    }));
-  }, [currentItem]);
+    return STAFF_ROLES.map((sr) => {
+      const name = currentItem?.[sr.nameField] || null;
+      const staffId = currentItem?.[sr.idField] || null;
+      const comp = getStaffComplianceStatus(staffId, name);
+      return {
+        ...sr,
+        name,
+        staffId,
+        status: comp.indicator,
+        complianceLabel: comp.label,
+        complianceColor: comp.color,
+        complianceBg: comp.bg,
+      };
+    });
+  }, [currentItem, complianceRecords]);
+
+  // Live next match & next training session for Admin Overview (same live data as User view)
+  const nextAdminMatch = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const matches = (tabData.events || [])
+      .filter(e => e.type === 'match' || e.category === 'match' || e.category === 'fixture')
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const upcoming = matches.filter(m => (m.date || '') >= today);
+    return upcoming[0] || matches[0] || null;
+  }, [tabData.events]);
+
+  const nextAdminSession = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    const sessions = [...(tabData.trainingSessions || [])]
+      .sort((a, b) => (a.scheduledAt || '').localeCompare(b.scheduledAt || ''));
+    const upcoming = sessions.filter(s => (s.scheduledAt || '').slice(0, 10) >= today);
+    return upcoming[0] || sessions[0] || null;
+  }, [tabData.trainingSessions]);
 
   // Handle New Update Creation from side form (Image 1)
   const handlePublishUpdate = async (asDraft = false) => {
@@ -778,21 +842,32 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                           <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>Not assigned</span>
                         )}
                       </div>
-                      <div style={{ textAlign: 'right', minWidth: '40px' }}>
-                        {st.status === 'green' && (
-                          <button
-                            onClick={() => openStaffModal(st.role)}
-                            title="Change staff assignment"
-                            style={{ background: 'none', border: 'none', padding: 0, color: '#059669', fontWeight: 600, cursor: 'pointer', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                          >
-                            <span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10B981' }} />
-                            Edit
-                          </button>
-                        )}
-                        {st.status === 'amber' && (
-                          <span style={{ display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#F59E0B' }} />
-                        )}
-                        {st.status === 'unassigned' && (
+                      <div style={{ textAlign: 'right', minWidth: '120px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                        {st.status !== 'unassigned' ? (
+                          <>
+                            <span style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: st.complianceBg,
+                              color: st.complianceColor,
+                            }}>
+                              <span style={{ display: 'inline-block', width: '7px', height: '7px', borderRadius: '50%', backgroundColor: st.complianceColor }} />
+                              {st.complianceLabel}
+                            </span>
+                            <button
+                              onClick={() => openStaffModal(st.role)}
+                              title="Change staff assignment"
+                              style={{ background: 'none', border: 'none', padding: 0, color: '#0284C7', fontWeight: 600, cursor: 'pointer', fontSize: '12px' }}
+                            >
+                              Edit
+                            </button>
+                          </>
+                        ) : (
                           <button
                             onClick={() => openStaffModal(st.role)}
                             style={{ background: 'none', border: 'none', padding: 0, color: '#0284C7', fontWeight: 600, cursor: 'pointer', fontSize: '13px' }}
@@ -826,36 +901,46 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                   Next match
                 </h3>
 
-                <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>
-                  {item.name || 'U17 Nev Blair'} vs Norths Juniors
-                </div>
-                <div style={{ fontSize: '13px', color: '#475569', marginBottom: '2px' }}>
-                  Sat 6 Feb 2027 • Arrive 8:15 am • Start 9:00 am
-                </div>
-                <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>
-                  Main Oval
-                </div>
+                {nextAdminMatch ? (
+                  <>
+                    <div style={{ fontSize: '15px', fontWeight: 800, color: '#0F172A', marginBottom: '4px' }}>
+                      {cleanText(nextAdminMatch.opponent ? `${currentItem?.name || 'Team'} vs ${nextAdminMatch.opponent}` : (nextAdminMatch.title || `${currentItem?.name || 'Team'} Match`))}
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#475569', marginBottom: '2px' }}>
+                      {nextAdminMatch.date || 'Date TBA'}{nextAdminMatch.startTime || nextAdminMatch.time ? ` • ${nextAdminMatch.startTime || nextAdminMatch.time}` : ''}
+                    </div>
+                    <div style={{ fontSize: '13px', color: '#475569', marginBottom: '14px' }}>
+                      {cleanText(nextAdminMatch.venue || nextAdminMatch.location || 'Venue TBA')}
+                    </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, background: '#DCFCE7', color: '#16A34A', border: '1px solid #BBF7D0', padding: '3px 10px', borderRadius: '999px' }}>
-                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: '#16A34A' }} /> Published
-                  </span>
-                  <button
-                    onClick={() => setActiveTab('matches')}
-                    className="btn btn-outline"
-                    style={{ padding: '5px 12px', fontSize: '12px', borderRadius: '8px' }}
-                  >
-                    Manage event
-                  </button>
-                </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, background: nextAdminMatch.status === 'draft' ? '#FEF3C7' : '#DCFCE7', color: nextAdminMatch.status === 'draft' ? '#B45309' : '#16A34A', border: `1px solid ${nextAdminMatch.status === 'draft' ? '#FDE68A' : '#BBF7D0'}`, padding: '3px 10px', borderRadius: '999px' }}>
+                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: nextAdminMatch.status === 'draft' ? '#D97706' : '#16A34A' }} />
+                        {nextAdminMatch.status === 'draft' ? 'Draft' : 'Published'}
+                      </span>
+                      <button
+                        onClick={() => setActiveTab('matches')}
+                        className="btn btn-outline"
+                        style={{ padding: '5px 12px', fontSize: '12px', borderRadius: '8px' }}
+                      >
+                        Manage event
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: '13px', color: '#64748B', fontStyle: 'italic', marginBottom: '16px' }}>
+                    No upcoming matches scheduled.
+                  </div>
+                )}
 
                 <div style={{ borderTop: '1px solid #F1F5F9', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px' }}>
-                  <div style={{ color: '#475569' }}>
-                    <strong>Training</strong> • Tue 9 Feb 5:30 pm • <span style={{ color: '#16A34A', fontWeight: 600 }}>Published</span>
-                  </div>
-                  <div style={{ color: '#D97706', fontWeight: 500 }}>
-                    <strong>Draft event</strong> • Date needed before publishing
-                  </div>
+                  {nextAdminSession ? (
+                    <div style={{ color: '#475569' }}>
+                      <strong>Training</strong> • {nextAdminSession.scheduledAt?.replace('T', ' ') || 'Scheduled'} • {cleanText(nextAdminSession.location || 'Main Oval')} • <span style={{ color: nextAdminSession.status === 'cancelled' ? '#DC2626' : '#16A34A', fontWeight: 600 }}>{nextAdminSession.status === 'cancelled' ? 'Cancelled' : 'Published'}</span>
+                    </div>
+                  ) : (
+                    <div style={{ color: '#64748B' }}>No upcoming training sessions scheduled.</div>
+                  )}
                 </div>
               </div>
 
@@ -992,11 +1077,15 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                   <tbody>
                     {STAFF_ROLES.map((sr, idx) => {
                       const assignedName = currentItem?.[sr.nameField] || null;
+                      const assignedId = currentItem?.[sr.idField] || null;
+                      const comp = getStaffComplianceStatus(assignedId, assignedName);
                       const st = {
                         role: sr.role,
                         name: assignedName,
-                        status: assignedName ? 'Compliant' : 'Not assigned',
-                        color: assignedName ? '#10B981' : '#94A3B8',
+                        status: comp.label,
+                        color: comp.color,
+                        bg: comp.bg,
+                        indicator: comp.indicator,
                         isFilled: !!assignedName,
                       };
                       return (
@@ -1004,17 +1093,17 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                         <td style={{ padding: '12px 0', fontWeight: 700, fontSize: '13px', color: '#0F172A', width: '30%' }}>
                           {st.role}
                         </td>
-                        <td style={{ padding: '12px 8px', fontSize: '13px', color: st.status === 'Action needed' ? '#D97706' : st.isFilled ? '#0F172A' : '#94A3B8' }}>
+                        <td style={{ padding: '12px 8px', fontSize: '13px', color: st.indicator === 'amber' ? '#D97706' : st.indicator === 'red' ? '#DC2626' : st.isFilled ? '#0F172A' : '#94A3B8' }}>
                           {st.name || 'Not assigned'}
                         </td>
-                        <td style={{ padding: '12px 0', textAlign: 'right', width: '32%' }}>
+                        <td style={{ padding: '12px 0', textAlign: 'right', width: '36%' }}>
                           {st.isFilled ? (
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, color: st.color }}>
-                                {st.status === 'Compliant' ? (
-                                  <CheckCircle2 size={15} color="#10B981" />
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: st.color, background: st.bg, padding: '2px 8px', borderRadius: '999px' }}>
+                                {st.indicator === 'green' ? (
+                                  <CheckCircle2 size={13} color={st.color} />
                                 ) : (
-                                  <AlertTriangle size={15} color="#F59E0B" />
+                                  <AlertTriangle size={13} color={st.color} />
                                 )}
                                 {st.status}
                               </span>

@@ -1,10 +1,55 @@
 import { useEffect, useState } from 'react';
-import { collection, doc, getDocs, setDoc, updateDoc, deleteDoc, serverTimestamp, orderBy, query } from 'firebase/firestore';
+import { collection, doc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp, orderBy, query } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { Search, Plus, Edit2, Trash2, Calendar, RefreshCw, Eye, MapPin, Clock, Users, CheckCircle2, AlertCircle, Check, ListChecks, User } from 'lucide-react';
+
+const FALLBACK_CHECKLIST_TEMPLATES = [
+  {
+    id: 'tpl-reg-day',
+    name: 'Registration Day',
+    tasks: [
+      { id: 't1', step: 1, title: 'Book venue & oval access' },
+      { id: 't2', step: 2, title: 'Prepare player packs & jerseys' },
+      { id: 't3', step: 3, title: 'Set up registration desk & check-in' },
+      { id: 't4', step: 4, title: 'Organise volunteers & canteen roster' },
+      { id: 't5', step: 5, title: 'Confirm first aid kit & safety officer' }
+    ]
+  },
+  {
+    id: 'tpl-gala-day',
+    name: 'Gala Day / Carnival',
+    tasks: [
+      { id: 'tp1', step: 1, title: 'Confirm field bookings & line markings' },
+      { id: 'tp2', step: 2, title: 'Publish fixture draw to teams' },
+      { id: 'tp3', step: 3, title: 'Arrange catering & refreshments' },
+      { id: 'tp4', step: 4, title: 'Schedule first aid & ground marshals' }
+    ]
+  },
+  {
+    id: 'tpl-presentation',
+    name: 'Presentation Night',
+    tasks: [
+      { id: 'tpn1', step: 1, title: 'Book clubhouse or function venue' },
+      { id: 'tpn2', step: 2, title: 'Order trophies, medals & awards' },
+      { id: 'tpn3', step: 3, title: 'Send invitations & collect RSVPs' }
+    ]
+  }
+];
+
+const copyTasksFromTemplate = (template) => {
+  if (!template || !Array.isArray(template.tasks)) return [];
+  return template.tasks.map((t, idx) => ({
+    id: `ev-t-${Date.now()}-${idx}`,
+    title: t.title || t.name || `Task ${idx + 1}`,
+    description: t.description || '',
+    owners: Array.isArray(t.owners) ? t.owners : [],
+    status: 'not_started',
+    completedBy: null,
+  }));
+};
 
 export default function EventsPage() {
   const { selectedClubId } = useClub();
@@ -14,8 +59,10 @@ export default function EventsPage() {
   const [viewingEvent, setViewingEvent] = useState(null);
   const [eventViewTab, setEventViewTab] = useState('checklist'); // 'details' | 'checklist' | 'attendees'
   const [checklistTasks, setChecklistTasks] = useState([]);
+  const [checklistTemplates, setChecklistTemplates] = useState(FALLBACK_CHECKLIST_TEMPLATES);
+  const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [assignModalTask, setAssignModalTask] = useState(null);
-  const [assigneeForm, setAssigneeForm] = useState({ name: '', type: 'user' });
+  const [assigneeForm, setAssigneeForm] = useState({ id: '', name: '', type: 'user' });
   const [newTaskInput, setNewTaskInput] = useState('');
   const [showAddTask, setShowAddTask] = useState(false);
   const [form, setForm] = useState({});
@@ -59,6 +106,10 @@ export default function EventsPage() {
         id: d.id,
         name: d.data().groupName || d.id
       })));
+
+      const tplSnap = await getDocs(collection(db, 'clubs', selectedClubId, 'checklistTemplates')).catch(() => ({ docs: [] }));
+      const dbTemplates = tplSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setChecklistTemplates(dbTemplates.length > 0 ? dbTemplates : FALLBACK_CHECKLIST_TEMPLATES);
     } catch (err) {
       console.error('Error fetching club options:', err);
     }
@@ -137,7 +188,8 @@ export default function EventsPage() {
       type: 'training',
       assignedUserIds: [],
       assignedTeamIds: [],
-      assignedGroupIds: []
+      assignedGroupIds: [],
+      checklistTemplateId: ''
     });
     setRepeatPreset('none');
     setModal('add');
@@ -236,8 +288,15 @@ export default function EventsPage() {
 
       if (modal === 'add') {
         const ref = doc(col());
+        const chosenTpl = form.checklistTemplateId
+          ? checklistTemplates.find(t => t.id === form.checklistTemplateId)
+          : null;
+        const copiedTasks = chosenTpl ? copyTasksFromTemplate(chosenTpl) : [];
         await setDoc(ref, {
           ...eventPayload,
+          checklistTemplateId: chosenTpl?.id || '',
+          checklistTemplateName: chosenTpl?.name || '',
+          checklistTasks: copiedTasks,
           rsvp: {},
           rsvps: {},
           createdBy: 'admin',
@@ -268,6 +327,108 @@ export default function EventsPage() {
   const typeBadge = (t) => {
     const map = { training: 'badge-info', match: 'badge-warning', social: 'badge-success', meeting: 'badge-default' };
     return map[t] || 'badge-default';
+  };
+
+  useEffect(() => {
+    if (viewingEvent) {
+      setChecklistTasks(Array.isArray(viewingEvent.checklistTasks) ? viewingEvent.checklistTasks : []);
+      setSelectedTemplateId(viewingEvent.checklistTemplateId || '');
+    } else {
+      setChecklistTasks([]);
+      setSelectedTemplateId('');
+    }
+  }, [viewingEvent]);
+
+  const persistChecklistTasks = async (nextTasks, extraEventPatch = {}) => {
+    setChecklistTasks(nextTasks);
+    if (!viewingEvent?.id || !selectedClubId) return;
+    try {
+      await updateDoc(doc(db, 'clubs', selectedClubId, 'events', viewingEvent.id), {
+        checklistTasks: nextTasks,
+        ...extraEventPatch,
+        updatedAt: serverTimestamp(),
+      });
+      setViewingEvent(prev => prev ? { ...prev, checklistTasks: nextTasks, ...extraEventPatch } : prev);
+      setEvents(prev => prev.map(ev => ev.id === viewingEvent.id ? { ...ev, checklistTasks: nextTasks, ...extraEventPatch } : ev));
+    } catch (err) {
+      console.error('Failed saving checklist tasks:', err);
+    }
+  };
+
+  const handleApplyTemplateToEvent = async (templateId) => {
+    const tpl = checklistTemplates.find(t => t.id === templateId);
+    if (!tpl) return;
+    const copied = copyTasksFromTemplate(tpl);
+    setSelectedTemplateId(tpl.id);
+    await persistChecklistTasks(copied, {
+      checklistTemplateId: tpl.id,
+      checklistTemplateName: tpl.name || 'Template',
+    });
+  };
+
+  const handleAssignChecklistTask = async () => {
+    if (!assignModalTask || !assigneeForm.name.trim()) return;
+    const ownerName = assigneeForm.name.trim();
+    const ownerType = assigneeForm.type || 'user';
+    const ownerId = assigneeForm.id || '';
+
+    const nextTasks = checklistTasks.map(t => {
+      if (t.id === assignModalTask.id) {
+        const updatedOwners = [...(t.owners || []), { id: ownerId, name: ownerName, type: ownerType }];
+        return { ...t, owners: updatedOwners };
+      }
+      return t;
+    });
+    await persistChecklistTasks(nextTasks);
+
+    // Sync task into clubs/{clubId}/tasks so it appears in User Duties & Shifts
+    try {
+      const taskPayload = {
+        title: assignModalTask.title,
+        description: assignModalTask.description || `Event checklist task for ${viewingEvent?.title || 'Event'}`,
+        eventId: viewingEvent?.id || '',
+        eventTitle: viewingEvent?.title || 'Event',
+        source: `Assigned via ${viewingEvent?.title || 'Event'} checklist`,
+        assigneeId: ownerType === 'user' ? ownerId : '',
+        assignedUserId: ownerType === 'user' ? ownerId : '',
+        assigneeName: ownerName,
+        assignedGroupId: ownerType === 'group' ? ownerId : (ownerType === 'team' ? ownerId : ''),
+        teamId: ownerType === 'team' ? ownerId : '',
+        assignedGroupIds: ownerId && (ownerType === 'group' || ownerType === 'team') ? [ownerId, ownerId.toLowerCase()] : [],
+        openToAll: !ownerId && ownerType === 'user',
+        status: assignModalTask.status === 'complete' ? 'completed' : 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      await addDoc(collection(db, 'clubs', selectedClubId, 'tasks'), taskPayload);
+
+      // Dispatch notification to assignee / team / group
+      await addDoc(collection(db, 'clubs', selectedClubId, 'notifications'), {
+        title: `New event task assigned: ${assignModalTask.title}`,
+        message: `You have been assigned "${assignModalTask.title}" for ${viewingEvent?.title || 'an upcoming event'}.`,
+        body: `You have been assigned "${assignModalTask.title}" for ${viewingEvent?.title || 'an upcoming event'}.`,
+        recipientId: ownerId || 'all',
+        category: 'duties',
+        type: 'duties',
+        subType: 'duty_assigned',
+        clubId: selectedClubId,
+        read: false,
+        actionText: 'View my tasks',
+        actionUrl: '/user-tasks',
+        meta: {
+          eventId: viewingEvent?.id || '',
+          taskId: assignModalTask.id,
+          assigneeName: ownerName,
+        },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn('Task/notification sync notice:', err);
+    }
+
+    setAssignModalTask(null);
+    setAssigneeForm({ id: '', name: '', type: 'user' });
   };
 
   const getWeekDayName = (dayIdx) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dayIdx] || '';
@@ -459,6 +620,24 @@ export default function EventsPage() {
               />
             </div>
 
+            {modal === 'add' && (
+              <div className="form-group" style={{ marginBottom: 20 }}>
+                <label style={{ display: 'block', marginBottom: 6 }}>Event Checklist Template (Optional)</label>
+                <select
+                  className="form-control"
+                  value={form.checklistTemplateId || ''}
+                  onChange={e => setForm({ ...form, checklistTemplateId: e.target.value })}
+                >
+                  <option value="">— No Checklist Template —</option>
+                  {checklistTemplates.map(tpl => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name} ({Array.isArray(tpl.tasks) ? tpl.tasks.length : 0} tasks)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div style={{ marginTop: 24, display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
               <button type="button" className="btn btn-outline" onClick={() => setModal(null)}>Cancel</button>
               <button type="button" className="btn btn-primary" onClick={handleSave} disabled={saving}>{saving ? 'Saving…' : modal === 'add' ? 'Create Event' : 'Save Changes'}</button>
@@ -542,13 +721,28 @@ export default function EventsPage() {
                   
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
                     <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
-                      Registration Day checklist
+                      {viewingEvent.title || 'Event'} checklist
                     </h3>
 
-                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 600, background: '#F1F5F9', color: '#475569', padding: '4px 10px', borderRadius: '6px' }}>
-                        Copied from template
-                      </span>
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      {viewingEvent.checklistTemplateName && (
+                        <span style={{ fontSize: '11px', fontWeight: 600, background: '#F1F5F9', color: '#475569', padding: '4px 10px', borderRadius: '6px' }}>
+                          Copied from {viewingEvent.checklistTemplateName}
+                        </span>
+                      )}
+                      <select
+                        className="form-control"
+                        value={selectedTemplateId}
+                        onChange={(e) => e.target.value && handleApplyTemplateToEvent(e.target.value)}
+                        style={{ fontSize: '12px', padding: '4px 10px', height: '32px', width: 'auto' }}
+                      >
+                        <option value="">Apply template…</option>
+                        {checklistTemplates.map(tpl => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.name} ({Array.isArray(tpl.tasks) ? tpl.tasks.length : 0} tasks)
+                          </option>
+                        ))}
+                      </select>
                       <button
                         onClick={() => setShowAddTask(!showAddTask)}
                         className="btn btn-outline"
@@ -570,12 +764,13 @@ export default function EventsPage() {
                       />
                       <button
                         className="btn btn-primary"
-                        onClick={() => {
+                        onClick={async () => {
                           if (!newTaskInput.trim()) return;
-                          setChecklistTasks(prev => [
-                            ...prev,
-                            { id: `ev-t-${Date.now()}`, title: newTaskInput.trim(), owners: [{ name: 'Coordinator', type: 'user' }], status: 'not_started' }
-                          ]);
+                          const nextTasks = [
+                            ...checklistTasks,
+                            { id: `ev-t-${Date.now()}`, title: newTaskInput.trim(), owners: [], status: 'not_started' }
+                          ];
+                          await persistChecklistTasks(nextTasks);
                           setNewTaskInput('');
                           setShowAddTask(false);
                         }}
@@ -665,16 +860,18 @@ export default function EventsPage() {
                                   {isComplete ? (
                                     <button
                                       onClick={() => {
-                                        setChecklistTasks(prev => prev.map(t => t.id === task.id ? { ...t, status: 'in_progress' } : t));
+                                        const nextTasks = checklistTasks.map(t => t.id === task.id ? { ...t, status: 'in_progress' } : t);
+                                        persistChecklistTasks(nextTasks);
                                       }}
                                       style={{ background: 'none', border: 'none', padding: 0, color: '#0284C7', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}
                                     >
-                                      Reassign
+                                      Reopen
                                     </button>
                                   ) : (
                                     <button
                                       onClick={() => {
-                                        setChecklistTasks(prev => prev.map(t => t.id === task.id ? { ...t, status: 'complete', completedBy: 'Admin' } : t));
+                                        const nextTasks = checklistTasks.map(t => t.id === task.id ? { ...t, status: 'complete', completedBy: 'Admin' } : t);
+                                        persistChecklistTasks(nextTasks);
                                       }}
                                       style={{ background: 'none', border: 'none', padding: 0, color: '#0284C7', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}
                                     >
@@ -685,7 +882,7 @@ export default function EventsPage() {
                                   <button
                                     onClick={() => {
                                       setAssignModalTask(task);
-                                      setAssigneeForm({ name: '', type: 'user' });
+                                      setAssigneeForm({ id: '', name: '', type: 'user' });
                                     }}
                                     style={{ background: 'none', border: 'none', padding: 0, color: '#0284C7', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}
                                   >
@@ -785,7 +982,7 @@ export default function EventsPage() {
               <select
                 className="form-control"
                 value={assigneeForm.type}
-                onChange={e => setAssigneeForm({ ...assigneeForm, type: e.target.value })}
+                onChange={e => setAssigneeForm({ id: '', name: '', type: e.target.value })}
               >
                 <option value="user">User / Member</option>
                 <option value="group">Group / Committee</option>
@@ -793,7 +990,25 @@ export default function EventsPage() {
               </select>
             </div>
             <div className="form-group">
-              <label style={{ fontSize: '12px', fontWeight: 700 }}>Owner Name / Assignee</label>
+              <label style={{ fontSize: '12px', fontWeight: 700 }}>Select Assignee</label>
+              <select
+                className="form-control"
+                value={assigneeForm.id}
+                onChange={e => {
+                  const id = e.target.value;
+                  const pool = assigneeForm.type === 'team' ? teams : assigneeForm.type === 'group' ? groups : members;
+                  const match = pool.find(p => p.id === id);
+                  setAssigneeForm(prev => ({ ...prev, id, name: match ? match.name : '' }));
+                }}
+              >
+                <option value="">— Choose from club list —</option>
+                {(assigneeForm.type === 'team' ? teams : assigneeForm.type === 'group' ? groups : members).map(opt => (
+                  <option key={opt.id} value={opt.id}>{opt.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label style={{ fontSize: '12px', fontWeight: 700 }}>Or Enter Owner Name</label>
               <input
                 className="form-control"
                 placeholder="e.g. Coordinator / Committee / First Aid"
@@ -805,20 +1020,11 @@ export default function EventsPage() {
               <button className="btn btn-outline" onClick={() => setAssignModalTask(null)}>Cancel</button>
               <button
                 className="btn btn-primary"
-                onClick={() => {
-                  if (!assigneeForm.name.trim()) return;
-                  setChecklistTasks(prev => prev.map(t => {
-                    if (t.id === assignModalTask.id) {
-                      const updatedOwners = [...(t.owners || []), { name: assigneeForm.name.trim(), type: assigneeForm.type }];
-                      return { ...t, owners: updatedOwners };
-                    }
-                    return t;
-                  }));
-                  setAssignModalTask(null);
-                }}
+                onClick={handleAssignChecklistTask}
+                disabled={!assigneeForm.name.trim()}
                 style={{ background: '#0D9488', borderColor: '#0D9488' }}
               >
-                Assign
+                Assign &amp; Notify
               </button>
             </div>
           </div>

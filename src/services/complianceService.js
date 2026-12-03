@@ -61,7 +61,18 @@ export const complianceService = {
       console.warn('Root compliance query skipped:', err);
     }
 
-    return items;
+    // Normalize expired approved records so status reflects expiry date
+    return items.map((item) => {
+      const calc = this.calculateStatus(item, item);
+      if (calc === 'Expired' && String(item.status || '').toLowerCase() === 'approved') {
+        updateDoc(doc(db, 'clubs', clubId, 'compliance', item.id), {
+          status: 'Expired',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        return { ...item, status: 'Expired' };
+      }
+      return item;
+    });
   },
 
   async getComplianceForms(clubId) {
@@ -105,15 +116,23 @@ export const complianceService = {
     if (!clubId || !uid) return [];
     try {
       const subRef = collection(db, 'clubs', clubId, 'compliance');
+      let docs = [];
       try {
         const snap = await getDocs(query(subRef, where('uid', '==', uid)));
-        return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        docs = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
       } catch {
         const snap = await getDocs(subRef);
-        return snap.docs
+        docs = snap.docs
           .map(doc => ({ id: doc.id, ...doc.data() }))
           .filter(d => d.uid === uid);
       }
+      return docs.map((item) => {
+        const calc = this.calculateStatus(item, item);
+        if (calc === 'Expired' && String(item.status || '').toLowerCase() === 'approved') {
+          return { ...item, status: 'Expired' };
+        }
+        return item;
+      });
     } catch (err) {
       console.warn('Error fetching user submissions:', err);
       return [];

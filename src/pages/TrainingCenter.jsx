@@ -398,11 +398,12 @@ function PlanItemRow({
 
 // ─── Plan Builder View (Focused Editor + Side Panel) ──────────────────────────
 function PlanBuilder({
-  drills, teams, clubId, user, editingPlan,
+  drills, teams, members = [], clubId, user, editingPlan,
   initialSelectedDrills = [], onSaved, onBack
 }) {
   const blankForm = {
-    title: '', description: '', teamId: '', status: 'draft', isTemplate: false
+    title: '', description: '', teamId: '', status: 'draft', isTemplate: false,
+    visibility: 'private', sharedWithUserIds: []
   };
 
   const [form, setForm] = useState(blankForm);
@@ -454,7 +455,9 @@ function PlanBuilder({
         description: editingPlan.description || editingPlan.objective || '',
         teamId: editingPlan.teamId || '',
         status: editingPlan.status || 'draft',
-        isTemplate: !!editingPlan.isTemplate
+        isTemplate: !!editingPlan.isTemplate,
+        visibility: editingPlan.visibility || (editingPlan.isPrivate === false ? 'shared' : 'private'),
+        sharedWithUserIds: Array.isArray(editingPlan.sharedWithUserIds) ? editingPlan.sharedWithUserIds : []
       });
       if (Array.isArray(editingPlan.planItems) && editingPlan.planItems.length > 0) {
         const sorted = [...editingPlan.planItems].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
@@ -554,6 +557,9 @@ function PlanBuilder({
         teamName: selectedTeam?.name || '',
         status: saveAsTemplate ? 'active' : form.status,
         isTemplate: saveAsTemplate || form.isTemplate,
+        visibility: form.visibility || 'private',
+        isPrivate: (form.visibility || 'private') === 'private',
+        sharedWithUserIds: form.visibility === 'shared' ? (form.sharedWithUserIds || []) : [],
         drillIds: planItems.map(i => i.drillId),
         planItems: planItems.map((i, idx) => ({ ...i, sortOrder: idx })),
         durationMins: totalDurationMins,
@@ -659,7 +665,7 @@ function PlanBuilder({
                   value={form.teamId}
                   onChange={e => setForm(f => ({ ...f, teamId: e.target.value }))}
                 >
-                  <option value="">— Club Wide / All Teams —</option>
+                  <option value="">— Select Team (Optional) —</option>
                   {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
               </div>
@@ -675,6 +681,50 @@ function PlanBuilder({
                   <option value="active">Active</option>
                 </select>
               </div>
+
+              <div className="form-group" style={{ margin: 0 }}>
+                <label>Visibility (Private / Share)</label>
+                <select
+                  className="form-control"
+                  value={form.visibility || 'private'}
+                  onChange={e => setForm(f => ({ ...f, visibility: e.target.value }))}
+                >
+                  <option value="private">Private (Only Me &amp; Club Admins)</option>
+                  <option value="shared">Share with Coaches / Staff</option>
+                </select>
+              </div>
+
+              {form.visibility === 'shared' && (
+                <div className="form-group" style={{ margin: 0, gridColumn: '1 / -1' }}>
+                  <label>Share with Specific Coaches / Staff (leave empty for all club coaches)</label>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                    {members
+                      .filter(m => {
+                        const roles = (m.roles || [m.role]).map(r => String(r || '').toLowerCase());
+                        return roles.some(r => ['coach', 'owner', 'admin'].includes(r));
+                      })
+                      .map(m => {
+                        const checked = (form.sharedWithUserIds || []).includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setForm(f => ({
+                              ...f,
+                              sharedWithUserIds: checked
+                                ? (f.sharedWithUserIds || []).filter(id => id !== m.id)
+                                : [...(f.sharedWithUserIds || []), m.id]
+                            }))}
+                            className={`btn btn-sm ${checked ? 'btn-primary' : 'btn-outline'}`}
+                            style={{ fontSize: 12, padding: '4px 10px' }}
+                          >
+                            {m.displayName || m.email || 'Coach'}
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
 
               <div className="form-group" style={{ margin: 0, gridColumn: '1 / -1' }}>
                 <label>Session Objective & Tactical Notes</label>
@@ -1893,7 +1943,7 @@ export default function TrainingCenter() {
               <Search size={16} />
               <input
                 type="text"
-                placeholder="Search by title, description or category..."
+                placeholder="Search drills…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
               />
@@ -2031,6 +2081,7 @@ export default function TrainingCenter() {
             <PlanBuilder
               drills={drills}
               teams={teams}
+              members={members}
               clubId={selectedClubId}
               user={user}
               editingPlan={editingPlan}

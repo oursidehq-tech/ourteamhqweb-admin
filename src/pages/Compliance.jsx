@@ -104,17 +104,11 @@ const Compliance = () => {
     });
 
     return {
-      current: current || 12,
-      awaiting: awaiting || 3,
-      needsAction: needsAction || 4,
-      expiringSoon: expiringSoon || 2
+      current,
+      awaiting,
+      needsAction,
+      expiringSoon
     };
-  }, [complianceData]);
-
-  useEffect(() => {
-    if (complianceData.length > 0 && !selectedDoc) {
-      setSelectedDoc(complianceData[0]);
-    }
   }, [complianceData]);
 
   useEffect(() => {
@@ -172,21 +166,41 @@ const Compliance = () => {
   const filteredData = React.useMemo(() => {
     let list = complianceData;
     if (filterExpiringSoon) {
-      return list.filter(item => complianceService.calculateStatus(item, item) === 'Expiring soon' || item.expiry?.includes('2026'));
+      return list.filter(item => complianceService.calculateStatus(item, item) === 'Expiring soon');
     }
     if (activeTab === 'pending') {
-      return list.filter(item => item.status === 'Pending' || item.status === 'Awaiting review' || complianceService.calculateStatus(item, item) === 'Pending review');
+      return list.filter(item => complianceService.calculateStatus(item, item) === 'Pending review');
     }
     if (activeTab === 'approved') {
-      return list.filter(item => item.status === 'Approved' || complianceService.calculateStatus(item, item) === 'Current');
+      return list.filter(item => {
+        const calc = complianceService.calculateStatus(item, item);
+        return calc === 'Current' || calc === 'Expiring soon';
+      });
     }
     if (activeTab === 'expired' || activeTab === 'expired_missing') {
-      return list.filter(item => item.status === 'Expired' || item.status === 'Rejected' || complianceService.calculateStatus(item, item) === 'Expired' || complianceService.calculateStatus(item, item) === 'Missing');
+      return list.filter(item => {
+        const calc = complianceService.calculateStatus(item, item);
+        return calc === 'Expired' || calc === 'Missing' || calc === 'Rejected';
+      });
     }
     return list;
   }, [complianceData, activeTab, filterExpiringSoon]);
 
-  const activeDoc = selectedDoc || (filteredData.length > 0 ? filteredData[0] : null);
+  // Keep review drawer strictly in sync with the active tab/filter list
+  const activeDoc = React.useMemo(() => {
+    if (filteredData.length === 0) return null;
+    if (selectedDoc) {
+      const match = filteredData.find(d => d.id === selectedDoc.id);
+      if (match) return match;
+    }
+    return filteredData[0];
+  }, [filteredData, selectedDoc]);
+
+  useEffect(() => {
+    if (selectedDoc && !filteredData.some(d => d.id === selectedDoc.id)) {
+      setSelectedDoc(filteredData[0] || null);
+    }
+  }, [filteredData, selectedDoc]);
 
   const handleExportCSV = () => {
     const listToExport = complianceData;
@@ -215,10 +229,12 @@ const Compliance = () => {
     setIsUpdating(true);
     try {
       if (id && !id.startsWith('sample-')) {
-        await complianceService.updateComplianceStatus(selectedClubId, id, newStatus, notes);
+        const targetDoc = complianceData.find(d => d.id === id) || activeDoc || {};
+        await complianceService.updateComplianceStatus(selectedClubId, id, newStatus, notes, targetDoc);
       }
       setShowModal(false);
-      loadCompliance();
+      setRejectionReason('');
+      await loadCompliance();
     } catch (error) {
       console.error('Error updating status:', error);
     } finally {
@@ -739,17 +755,25 @@ const Compliance = () => {
                           {row.expiry || '30 Jun 2027'}
                         </td>
                         <td style={{ padding: '14px 18px' }}>
-                          <span style={{
-                            display: 'inline-block',
-                            padding: '4px 10px',
-                            borderRadius: '9999px',
-                            fontSize: '12px',
-                            fontWeight: 500,
-                            background: row.status === 'Approved' ? '#DCFCE7' : row.status === 'Expired' || row.status === 'Rejected' ? '#FEE2E2' : '#FEF3C7',
-                            color: row.status === 'Approved' ? '#166534' : row.status === 'Expired' || row.status === 'Rejected' ? '#991B1B' : '#92400E'
-                          }}>
-                            {row.status || 'Awaiting review'}
-                          </span>
+                          {(() => {
+                            const calcStatus = complianceService.calculateStatus(row, row);
+                            const displayStatus = calcStatus === 'Current' ? 'Approved' : calcStatus;
+                            const isGreen = calcStatus === 'Current';
+                            const isRed = ['Expired', 'Rejected', 'Missing'].includes(calcStatus);
+                            return (
+                              <span style={{
+                                display: 'inline-block',
+                                padding: '4px 10px',
+                                borderRadius: '9999px',
+                                fontSize: '12px',
+                                fontWeight: 500,
+                                background: isGreen ? '#DCFCE7' : isRed ? '#FEE2E2' : '#FEF3C7',
+                                color: isGreen ? '#166534' : isRed ? '#991B1B' : '#92400E'
+                              }}>
+                                {displayStatus}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td style={{ padding: '14px 18px' }}>
                           <button 

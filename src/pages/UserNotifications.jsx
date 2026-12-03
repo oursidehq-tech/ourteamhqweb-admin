@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, getDocs, orderBy, query } from 'firebase/firestore';
+import { collection, doc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +33,9 @@ export default function UserNotifications() {
   const [activeCategory, setActiveCategory] = useState('all'); // all, unread, compliance, teams, duties, orders
   const [readIds, setReadIds] = useState(() => {
     try { return JSON.parse(localStorage.getItem('readNotifications') || '[]'); } catch { return []; }
+  });
+  const [unreadIds, setUnreadIds] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('unreadNotifications') || '[]'); } catch { return []; }
   });
 
   const sampleNotifications = useMemo(() => [
@@ -132,13 +135,19 @@ export default function UserNotifications() {
     });
 
     return list.map(item => {
-      const isUnread = !readIds.includes(item.id) && (item.isUnreadDefault || item.status === 'unread' || !item.read);
+      const isExplicitlyUnread = unreadIds.includes(item.id);
+      const isExplicitlyRead = readIds.includes(item.id);
+      const isUnread = isExplicitlyUnread
+        ? true
+        : isExplicitlyRead
+          ? false
+          : (item.isUnreadDefault || item.status === 'unread' || item.read === false);
       return {
         ...item,
         isUnread
       };
     });
-  }, [notifications, sampleNotifications, readIds]);
+  }, [notifications, sampleNotifications, readIds, unreadIds]);
 
   const filtered = useMemo(() => {
     return allItems.filter(n => {
@@ -161,17 +170,55 @@ export default function UserNotifications() {
     });
   }, [allItems, activeCategory, search]);
 
-  const markRead = (id) => {
-    if (readIds.includes(id)) return;
-    const next = [...readIds, id];
-    setReadIds(next);
-    localStorage.setItem('readNotifications', JSON.stringify(next));
+  const persistReadState = (nextRead, nextUnread) => {
+    setReadIds(nextRead);
+    setUnreadIds(nextUnread);
+    localStorage.setItem('readNotifications', JSON.stringify(nextRead));
+    localStorage.setItem('unreadNotifications', JSON.stringify(nextUnread));
   };
 
-  const markAllRead = () => {
-    const next = [...new Set([...readIds, ...filtered.map(n => n.id)])];
-    setReadIds(next);
-    localStorage.setItem('readNotifications', JSON.stringify(next));
+  const setItemReadState = async (id, markAsRead) => {
+    const nextRead = markAsRead
+      ? Array.from(new Set([...readIds, id]))
+      : readIds.filter(x => x !== id);
+    const nextUnread = markAsRead
+      ? unreadIds.filter(x => x !== id)
+      : Array.from(new Set([...unreadIds, id]));
+    persistReadState(nextRead, nextUnread);
+
+    if (selectedClubId && !String(id).startsWith('sample-')) {
+      try {
+        await updateDoc(doc(db, 'clubs', selectedClubId, 'notifications', id), {
+          read: markAsRead,
+          status: markAsRead ? 'read' : 'unread',
+        });
+        setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: markAsRead, status: markAsRead ? 'read' : 'unread' } : n));
+      } catch {
+        // Local state still persists if Firestore update is restricted
+      }
+    }
+  };
+
+  const markRead = (id) => setItemReadState(id, true);
+
+  const toggleReadStatus = (notif, e) => {
+    e?.stopPropagation();
+    setItemReadState(notif.id, notif.isUnread);
+  };
+
+  const markAllRead = async () => {
+    const targetIds = filtered.map(n => n.id);
+    const nextRead = Array.from(new Set([...readIds, ...targetIds]));
+    const nextUnread = unreadIds.filter(id => !targetIds.includes(id));
+    persistReadState(nextRead, nextUnread);
+
+    if (selectedClubId) {
+      const realIds = targetIds.filter(id => !String(id).startsWith('sample-'));
+      await Promise.all(realIds.map(id =>
+        updateDoc(doc(db, 'clubs', selectedClubId, 'notifications', id), { read: true, status: 'read' }).catch(() => {})
+      ));
+      setNotifications(prev => prev.map(n => realIds.includes(n.id) ? { ...n, read: true, status: 'read' } : n));
+    }
   };
 
   const unreadCount = allItems.filter(n => n.isUnread).length;
@@ -510,6 +557,23 @@ export default function UserNotifications() {
                               <ArrowRight size={14} />
                             </button>
                           )}
+
+                          <button
+                            type="button"
+                            onClick={(e) => toggleReadStatus(notif, e)}
+                            style={{
+                              background: 'transparent',
+                              border: '1px solid #E5E7EB',
+                              borderRadius: '6px',
+                              color: '#4B5563',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              padding: '3px 10px',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {notif.isUnread ? 'Mark as read' : 'Mark as unread'}
+                          </button>
                         </div>
                       </div>
                     </div>
