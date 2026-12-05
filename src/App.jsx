@@ -309,12 +309,86 @@ function LandingPage() {
   const navigate = useNavigate();
   const { isAuthenticated } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activePreview, setActivePreview] = useState('overview');
 
   useEffect(() => {
     if (isAuthenticated) {
       navigate('/dashboard');
     }
   }, [isAuthenticated, navigate]);
+
+  const previewData = {
+    overview: {
+      eyebrow: 'Live club snapshot',
+      title: 'Everything in one dashboard',
+      stats: [
+        { value: '248', label: 'Members', tone: '#10B981' },
+        { value: '18', label: 'Teams', tone: '#0D9488' },
+        { value: '94%', label: 'Compliance', tone: '#3B82F6' },
+        { value: '36', label: 'Events', tone: '#F59E0B' }
+      ],
+      items: [
+        { dot: 'success', text: 'Training sessions are fully staffed for this week.' },
+        { dot: 'warning', text: '3 WWCC renewals need attention in 14 days.' },
+        { dot: 'info', text: 'New sponsor offer approved for club publishing.' }
+      ],
+      progressLabel: 'Season Readiness',
+      progressPct: 94
+    },
+    compliance: {
+      eyebrow: 'Compliance & Safety',
+      title: 'Automated WWCC & First Aid',
+      stats: [
+        { value: '96%', label: 'Verified', tone: '#10B981' },
+        { value: '4', label: 'Pending', tone: '#F59E0B' },
+        { value: '2', label: 'Expiring', tone: '#EF4444' },
+        { value: '100%', label: 'Coaches', tone: '#0D9488' }
+      ],
+      items: [
+        { dot: 'success', text: 'Auto-calculated expiry alerts flag overdue checks.' },
+        { dot: 'info', text: 'Side-panel evidence review keeps queues synced.' },
+        { dot: 'warning', text: 'Instant member reminders sent 30 days prior.' }
+      ],
+      progressLabel: 'Club Safety Score',
+      progressPct: 96
+    },
+    training: {
+      eyebrow: 'Training Center',
+      title: 'Drills, Plans & Coaching',
+      stats: [
+        { value: '42', label: 'Drills', tone: '#0D9488' },
+        { value: '12', label: 'Plans', tone: '#3B82F6' },
+        { value: '100%', label: 'Shared', tone: '#10B981' },
+        { value: '18', label: 'Squads', tone: '#F59E0B' }
+      ],
+      items: [
+        { dot: 'success', text: 'Multi-select drills straight into session plans.' },
+        { dot: 'info', text: 'Private or club-wide plan sharing for coaches.' },
+        { dot: 'warning', text: 'Role-protected access for coaching staff only.' }
+      ],
+      progressLabel: 'Weekly Session Coverage',
+      progressPct: 88
+    },
+    matchday: {
+      eyebrow: 'Match Day & Duties',
+      title: 'Live Fixtures & Volunteers',
+      stats: [
+        { value: '8', label: 'Fixtures', tone: '#3B82F6' },
+        { value: '24', label: 'Shifts', tone: '#10B981' },
+        { value: '92%', label: 'Filled', tone: '#0D9488' },
+        { value: 'Live', label: 'Scoring', tone: '#F59E0B' }
+      ],
+      items: [
+        { dot: 'success', text: 'Event checklist templates clone all duties cleanly.' },
+        { dot: 'info', text: 'Members receive instant task assignment alerts.' },
+        { dot: 'warning', text: 'Live scorecards sync across admin & user views.' }
+      ],
+      progressLabel: 'Volunteer Roster Filled',
+      progressPct: 92
+    }
+  };
+
+  const currentPreview = previewData[activePreview] || previewData.overview;
 
   const features = [
     {
@@ -441,24 +515,61 @@ function LandingPage() {
             </div>
           </div>
 
-          <div className="hero-card">
+          <div className="hero-card landing-fade-up">
+            <div className="hero-preview-tabs" role="tablist" aria-label="Platform snapshot views">
+              {[
+                { id: 'overview', label: 'Overview' },
+                { id: 'compliance', label: 'Compliance' },
+                { id: 'training', label: 'Training' },
+                { id: 'matchday', label: 'Match Day' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activePreview === tab.id}
+                  className={`hero-preview-tab ${activePreview === tab.id ? 'is-active' : ''}`}
+                  onClick={() => setActivePreview(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
             <div className="hero-card-top">
               <div>
-                <p>Live club snapshot</p>
-                <h2>Everything in one dashboard</h2>
+                <p>{currentPreview.eyebrow}</p>
+                <h2>{currentPreview.title}</h2>
               </div>
               <div className="pulse-dot" />
             </div>
-            <div className="hero-stat-grid">
-              <div><strong>248</strong><span>Members</span></div>
-              <div><strong>18</strong><span>Teams</span></div>
-              <div><strong>94%</strong><span>Compliance</span></div>
-              <div><strong>36</strong><span>Events</span></div>
+
+            <div className="hero-stat-grid" key={activePreview}>
+              {currentPreview.stats.map((st) => (
+                <div key={st.label} className="hero-stat-cell">
+                  <strong style={{ color: st.tone }}>{st.value}</strong>
+                  <span>{st.label}</span>
+                </div>
+              ))}
             </div>
-            <div className="hero-card-list">
-              <div><span className="dot success" /> Training sessions are fully staffed.</div>
-              <div><span className="dot warning" /> 3 renewals need attention this week.</div>
-              <div><span className="dot info" /> New sponsor offer approved for publishing.</div>
+
+            <div className="hero-progress-wrap">
+              <div className="hero-progress-head">
+                <span>{currentPreview.progressLabel}</span>
+                <strong>{currentPreview.progressPct}%</strong>
+              </div>
+              <div className="hero-progress-track">
+                <div className="hero-progress-fill" style={{ width: `${currentPreview.progressPct}%` }} />
+              </div>
+            </div>
+
+            <div className="hero-card-list" key={`list-${activePreview}`}>
+              {currentPreview.items.map((item) => (
+                <div key={item.text} className="hero-list-item">
+                  <span className={`dot ${item.dot}`} />
+                  <span>{item.text}</span>
+                </div>
+              ))}
             </div>
           </div>
         </section>
@@ -665,6 +776,10 @@ function ProtectedRoutes() {
           <Route path="user-sponsors" element={<UserSponsors />} />
           <Route path="user-reports" element={<UserReports />} />
           <Route path="club-info" element={<ClubInfo />} />
+          <Route path="my-compliance" element={<Navigate to="/user-compliance" replace />} />
+          <Route path="my-teams" element={<Navigate to="/user-teams" replace />} />
+          <Route path="my-tasks" element={<Navigate to="/user-tasks" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>
     </ClubProvider>

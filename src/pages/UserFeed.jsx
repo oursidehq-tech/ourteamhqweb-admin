@@ -207,16 +207,52 @@ export default function UserFeed() {
   }
 
   return (
-    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '24px' }}>
+    <div className="dash-animate-in" style={{ maxWidth: '1040px', margin: '0 auto', padding: '24px' }}>
       {/* Top Banner */}
-      <div className="page-header" style={{ marginBottom: '24px' }}>
+      <div className="page-header dash-hero-banner" style={{ marginBottom: '20px' }}>
         <div>
-          <h1>Club Feed</h1>
+          <div className="dash-eyebrow-pill">
+            <Activity size={12} />
+            <span>{selectedClub?.name || 'Club Portal'}</span>
+          </div>
+          <h1 style={{ marginTop: '6px' }}>Club Feed</h1>
           <p className="subtitle">Catch up on announcements, match results, and community discussions inside {selectedClub?.name}</p>
         </div>
         <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
           <Plus size={16} style={{ marginRight: '6px' }} /> Share Update
         </button>
+      </div>
+
+      {/* Quick Glance Summary Strip */}
+      <div className="user-quick-strip">
+        <div className="user-quick-pill">
+          <span className="uqp-dot" style={{ background: '#10B981' }} />
+          <div>
+            <strong>{posts.length}</strong>
+            <span>Club Updates</span>
+          </div>
+        </div>
+        <div className="user-quick-pill">
+          <span className="uqp-dot" style={{ background: '#3B82F6' }} />
+          <div>
+            <strong>{matches.length}</strong>
+            <span>Upcoming Fixtures</span>
+          </div>
+        </div>
+        <div className="user-quick-pill">
+          <span className="uqp-dot" style={{ background: '#0D9488' }} />
+          <div>
+            <strong>{teams.length}</strong>
+            <span>Club Teams</span>
+          </div>
+        </div>
+        <div className="user-quick-pill">
+          <span className="uqp-dot" style={{ background: '#F59E0B' }} />
+          <div>
+            <strong>{groups.length}</strong>
+            <span>Active Groups</span>
+          </div>
+        </div>
       </div>
 
       {/* Grid: Left Feed / Right Sidebar (Matches) */}

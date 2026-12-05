@@ -301,11 +301,15 @@ export default function Dashboard() {
   const pendingApprovalsTotal = approvals.tasks.length + approvals.orders.length;
 
   return (
-    <div className="dashboard-container">
+    <div className="dashboard-container dash-animate-in">
       {/* Header */}
-      <div className="page-header">
+      <div className="page-header dash-hero-banner">
         <div>
-          <h1 style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="dash-eyebrow-pill">
+            <Zap size={12} />
+            <span>{isSuperAdmin ? 'Global Platform' : 'Club Operations Hub'}</span>
+          </div>
+          <h1 style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '6px' }}>
             Control Center
             {stats.liveMatchesCount > 0 && (
               <span className="badge badge-danger dash-live-badge">
@@ -316,10 +320,13 @@ export default function Dashboard() {
           <p className="subtitle">
             {isSuperAdmin
               ? 'Global platform administration'
-              : `Managing ${selectedClub?.name || 'your club'}`}
+              : `Managing ${selectedClub?.name || 'your club'} • Real-time telemetry & operations`}
           </p>
         </div>
         <div className="header-actions">
+          <button className="btn btn-outline" onClick={() => navigate('/compliance')}>
+            <Shield size={16} /> <span>Compliance</span>
+          </button>
           <button className="btn btn-outline" onClick={() => navigate('/calendar')}>
             <Calendar size={16} /> <span>Calendar</span>
           </button>
@@ -331,11 +338,11 @@ export default function Dashboard() {
 
       {/* Hero Stats */}
       <div className="stats-marquee">
-        <StatsCard icon={Users} label="Total Members" value={stats.members} trend={`${stats.teams} teams`} color="#6366F1" />
+        <StatsCard icon={Users} label="Total Members" value={stats.members} trend={`${stats.teams} teams`} color="#0D9488" />
         <StatsCard icon={DollarSign} label="Shop Revenue" value={formatMoney(stats.totalRevenue)} trend={`${stats.orders} orders`} color="#10B981" />
-        <StatsCard icon={ShoppingBag} label="Avg Order Value" value={formatMoney(avgOrderValue)} trend={`${formatMoney(revenueThisWeek)} this week`} color="#0EA5E9" />
+        <StatsCard icon={ShoppingBag} label="Avg Order Value" value={formatMoney(avgOrderValue)} trend={`${formatMoney(revenueThisWeek)} this week`} color="#3B82F6" />
         <StatsCard icon={ListChecks} label="Open Tasks" value={pendingTaskCount} trend={pendingApprovalsTotal > 0 ? `${pendingApprovalsTotal} need review` : 'All clear'} color="#F59E0B" />
-        <StatsCard icon={Calendar} label="Upcoming Events" value={upcomingEvents.length} trend={stats.events > 0 ? `${stats.events} total` : 'None yet'} color="#8B5CF6" />
+        <StatsCard icon={Calendar} label="Upcoming Events" value={upcomingEvents.length} trend={stats.events > 0 ? `${stats.events} total` : 'None yet'} color="#0D9488" />
       </div>
 
       {/* Live Match Spotlight */}

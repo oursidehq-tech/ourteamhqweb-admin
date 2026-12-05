@@ -15,7 +15,9 @@ import {
   ClipboardList, 
   ShoppingBag, 
   ArrowRight,
-  ChevronDown
+  Check,
+  CheckCheck,
+  Mail
 } from 'lucide-react';
 
 /**
@@ -37,6 +39,7 @@ export default function UserNotifications() {
   const [unreadIds, setUnreadIds] = useState(() => {
     try { return JSON.parse(localStorage.getItem('unreadNotifications') || '[]'); } catch { return []; }
   });
+  const [justToggledId, setJustToggledId] = useState(null);
 
   const sampleNotifications = useMemo(() => [
     {
@@ -48,7 +51,7 @@ export default function UserNotifications() {
       timeLabel: 'Today • 2:15 pm',
       groupKey: 'today',
       actionText: 'View requirement',
-      actionUrl: '/my-compliance',
+      actionUrl: '/user-compliance',
       isUnreadDefault: true
     },
     {
@@ -60,7 +63,7 @@ export default function UserNotifications() {
       timeLabel: 'Today • 9:30 am',
       groupKey: 'today',
       actionText: 'Renew certificate',
-      actionUrl: '/my-compliance',
+      actionUrl: '/user-compliance',
       isUnreadDefault: true
     },
     {
@@ -72,7 +75,7 @@ export default function UserNotifications() {
       timeLabel: 'Yesterday • 4:10 pm',
       groupKey: 'yesterday',
       actionText: 'View team update',
-      actionUrl: '/my-teams?tab=updates',
+      actionUrl: '/user-teams?tab=updates',
       isUnreadDefault: false
     },
     {
@@ -84,7 +87,7 @@ export default function UserNotifications() {
       timeLabel: 'Yesterday • 11:00 am',
       groupKey: 'yesterday',
       actionText: 'Resubmit evidence',
-      actionUrl: '/my-compliance',
+      actionUrl: '/user-compliance',
       isUnreadDefault: false
     },
     {
@@ -96,7 +99,7 @@ export default function UserNotifications() {
       timeLabel: 'Yesterday • 8:45 am',
       groupKey: 'yesterday',
       actionText: 'View my duty',
-      actionUrl: '/my-teams?tab=duties',
+      actionUrl: '/user-tasks',
       isUnreadDefault: false
     }
   ], []);
@@ -203,6 +206,10 @@ export default function UserNotifications() {
 
   const toggleReadStatus = (notif, e) => {
     e?.stopPropagation();
+    setJustToggledId(notif.id);
+    setTimeout(() => {
+      setJustToggledId(curr => (curr === notif.id ? null : curr));
+    }, 450);
     setItemReadState(notif.id, notif.isUnread);
   };
 
@@ -226,7 +233,13 @@ export default function UserNotifications() {
   const handleActionClick = (notif) => {
     markRead(notif.id);
     if (notif.actionUrl) {
-      navigate(notif.actionUrl);
+      let target = notif.actionUrl;
+      if (target.startsWith('/my-compliance')) {
+        target = target.replace('/my-compliance', '/user-compliance');
+      } else if (target.startsWith('/my-teams')) {
+        target = target.replace('/my-teams', '/user-teams');
+      }
+      navigate(target);
     }
   };
 
@@ -324,12 +337,12 @@ export default function UserNotifications() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           {unreadCount > 0 && (
             <button 
-              className="btn btn-outline" 
+              type="button"
+              className="notif-mark-all-btn"
               onClick={markAllRead}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600, padding: '7px 14px', borderRadius: '8px' }}
             >
-              <span>Mark all as read</span>
-              <ChevronDown size={14} />
+              <CheckCheck size={15} />
+              <span>Mark all as read ({unreadCount})</span>
             </button>
           )}
           <button 
@@ -483,24 +496,14 @@ export default function UserNotifications() {
             </h3>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {items.map(notif => {
+              {items.map((notif, idx) => {
+                const isPopping = justToggledId === notif.id;
                 return (
                   <div
                     key={notif.id}
-                    onClick={() => markRead(notif.id)}
-                    style={{
-                      background: '#fff',
-                      border: '1px solid #E5E7EB',
-                      borderRadius: '16px',
-                      padding: '16px 20px',
-                      display: 'flex',
-                      alignItems: 'flex-start',
-                      justifyContent: 'space-between',
-                      gap: '16px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.02)'
-                    }}
+                    onClick={() => { if (notif.isUnread) markRead(notif.id); }}
+                    className={`notif-card ${notif.isUnread ? 'is-unread' : 'is-read'} ${isPopping ? 'is-popping' : ''}`}
+                    style={{ '--stagger-idx': idx }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '16px', flex: 1 }}>
                       {renderIcon(notif)}
@@ -511,15 +514,8 @@ export default function UserNotifications() {
                             {notif.title}
                           </span>
                           {notif.isUnread && (
-                            <span style={{
-                              background: '#1F2937',
-                              color: '#fff',
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              padding: '2px 7px',
-                              borderRadius: '4px',
-                              letterSpacing: '0.5px'
-                            }}>
+                            <span className="notif-unread-pill">
+                              <span className="notif-unread-dot" />
                               UNREAD
                             </span>
                           )}
@@ -561,18 +557,20 @@ export default function UserNotifications() {
                           <button
                             type="button"
                             onClick={(e) => toggleReadStatus(notif, e)}
-                            style={{
-                              background: 'transparent',
-                              border: '1px solid #E5E7EB',
-                              borderRadius: '6px',
-                              color: '#4B5563',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              padding: '3px 10px',
-                              cursor: 'pointer'
-                            }}
+                            className={`notif-read-btn ${notif.isUnread ? 'is-unread' : 'is-read'} ${isPopping ? 'is-popping' : ''}`}
+                            aria-pressed={!notif.isUnread}
                           >
-                            {notif.isUnread ? 'Mark as read' : 'Mark as unread'}
+                            {notif.isUnread ? (
+                              <>
+                                <Check size={13} strokeWidth={2.5} />
+                                <span>Mark as read</span>
+                              </>
+                            ) : (
+                              <>
+                                <CheckCheck size={13} strokeWidth={2.3} />
+                                <span>Read • Mark unread</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       </div>
