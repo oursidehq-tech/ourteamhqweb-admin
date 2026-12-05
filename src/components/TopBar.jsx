@@ -7,7 +7,7 @@ import { searchService } from '../services/searchService';
 import ClubSelector from './ClubSelector';
 
 const TopBar = ({ onToggleSidebar }) => {
-  const { profile, isSuperAdmin } = useAuth();
+  const { profile, isSuperAdmin, portalMode } = useAuth();
   const { selectedClubId, selectedClub, activeMembership: clubMembership } = useClub();
   const navigate = useNavigate();
   const [searchFocused, setSearchFocused] = useState(false);
@@ -129,15 +129,31 @@ const TopBar = ({ onToggleSidebar }) => {
         </div>
 
         <div className="topbar-actions">
-          <button className="topbar-btn">
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={() => navigate(portalMode === 'admin' ? '/notifications' : '/user-notifications')}
+            title="Notifications"
+            aria-label="Notifications"
+          >
             <Bell size={18} />
             <span className="notification-dot"></span>
           </button>
-          <button className="topbar-btn" onClick={() => navigate('/settings')}>
+          <button
+            type="button"
+            className="topbar-btn"
+            onClick={() => navigate(portalMode === 'admin' ? '/settings' : '/user-profile')}
+            title={portalMode === 'admin' ? 'Settings' : 'Profile & Settings'}
+            aria-label="Settings"
+          >
             <Settings size={18} />
           </button>
 
-          <div className="user-profile-trigger" onClick={() => navigate('/settings')}>
+          <div
+            className="user-profile-trigger"
+            onClick={() => navigate(portalMode === 'admin' ? '/settings' : '/user-profile')}
+            style={{ cursor: 'pointer' }}
+          >
             <div className="user-avatar">
               {profile?.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : <User size={18} />}
             </div>
