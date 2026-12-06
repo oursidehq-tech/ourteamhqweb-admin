@@ -26,7 +26,7 @@ const STAFF_ROLES = [
 ];
 
 export default function UserTeams() {
-  const { selectedClubId, selectedClub } = useClub();
+  const { selectedClubId, selectedClub, loading: clubLoading } = useClub();
   const { user, profile } = useAuth();
 
   const [teams, setTeams] = useState([]);
@@ -316,11 +316,11 @@ export default function UserTeams() {
     }).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [events, selectedTeamId, activeTeam]);
 
-  // Next upcoming match
+  // Next upcoming match (only future/today matches; do not fall back to past matches)
   const nextMatch = useMemo(() => {
     const today = new Date().toISOString().slice(0, 10);
     const upcoming = teamMatches.filter(m => (m.date || '') >= today);
-    return upcoming.length > 0 ? upcoming[0] : teamMatches[0] || null;
+    return upcoming.length > 0 ? upcoming[0] : null;
   }, [teamMatches]);
 
   // All team activities (fixtures + training + club events)
@@ -599,8 +599,14 @@ export default function UserTeams() {
     try {
       const [y, m, d] = dateStr.split('-');
       const dt = new Date(Number(y), Number(m) - 1, Number(d));
-      const dayName = dt.toLocaleDateString(undefined, { weekday: 'long' });
-      return `${dayName}${timeStr ? ` • ${timeStr}` : ''}`;
+      if (isNaN(dt.getTime())) return `${dateStr}${timeStr ? ` • ${timeStr}` : ''}`;
+      const formatted = dt.toLocaleDateString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      });
+      return `${formatted}${timeStr ? ` • ${timeStr}` : ''}`;
     } catch {
       return `${dateStr} ${timeStr || ''}`;
     }
@@ -609,7 +615,13 @@ export default function UserTeams() {
   return (
     <div style={{ maxWidth: '1120px', margin: '0 auto', padding: '24px', fontFamily: 'Arial, sans-serif' }}>
 
-      {!selectedClubId ? (
+      {clubLoading ? (
+        <div className="card text-center" style={{ padding: '60px 20px', border: '1px solid #E2E8F0', background: '#ffffff', borderRadius: '16px' }}>
+          <RefreshCw size={32} className="animate-spin" style={{ color: DESIGN_TOKENS.primaryTeal, marginBottom: '12px' }} />
+          <h3 style={{ margin: 0, color: '#0F172A' }}>Loading teams…</h3>
+          <p style={{ color: '#64748B', fontSize: '14px', marginTop: '6px' }}>Fetching your club teams and schedules.</p>
+        </div>
+      ) : !selectedClubId ? (
         <div className="card text-center" style={{ padding: '60px 20px', border: '1px solid #E2E8F0', background: '#ffffff', borderRadius: '16px' }}>
           <Shield size={44} style={{ color: DESIGN_TOKENS.primaryTeal, marginBottom: '16px', opacity: 0.8 }} />
           <h3 style={{ margin: 0, color: '#0F172A' }}>No Club Selected</h3>

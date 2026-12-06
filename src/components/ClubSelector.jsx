@@ -1,11 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
 import { useClub } from '../context/ClubContext';
 import { useAuth } from '../context/AuthContext';
-import { Building2, ChevronDown, Check, Shield, Plus, ExternalLink } from 'lucide-react';
+import { Building2, ChevronDown, Check, Shield, Plus, ExternalLink, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 export default function ClubSelector() {
-  const { clubs, selectedClubId, setSelectedClubId } = useClub();
+  const { clubs, selectedClubId, setSelectedClubId, loading } = useClub();
   const { portalMode } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
@@ -32,6 +32,15 @@ export default function ClubSelector() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
+
+  if (loading && (!clubs || clubs.length === 0)) {
+    return (
+      <div className="club-selector-custom empty" style={{ border: '1px solid var(--border)', background: 'transparent' }}>
+        <RefreshCw size={15} className="animate-spin text-muted" />
+        <span className="text-muted text-sm">Loading clubs…</span>
+      </div>
+    );
+  }
 
   if (!clubs || clubs.length === 0) {
     return (

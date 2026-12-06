@@ -269,6 +269,26 @@ export default function TasksPage() {
           createdBy: 'admin',
           createdAt: serverTimestamp(),
         });
+
+        // Notify assigned users / teams / groups
+        if ((form.assignedUserIds?.length || 0) > 0 || (form.assignedTeamIds?.length || 0) > 0 || (form.assignedGroupIds?.length || 0) > 0) {
+          await setDoc(doc(collection(db, 'clubs', selectedClubId, 'notifications')), {
+            title: `New task assigned: ${taskPayload.title}`,
+            message: `${assignedUserNames.concat(mergedGroupNames).join(', ') || 'You'} ${assignedUserNames.length === 1 && mergedGroupNames.length === 0 ? 'has' : 'have'} been assigned "${taskPayload.title}" (${form.startDate}).`,
+            recipientId: form.assignedUserIds?.[0] || form.assignedTeamIds?.[0] || form.assignedGroupIds?.[0] || 'all',
+            targetUserIds: form.assignedUserIds || [],
+            category: 'duties',
+            type: 'duties',
+            subType: 'duty_assigned',
+            clubId: selectedClubId,
+            read: false,
+            status: 'unread',
+            actionText: 'View my duty',
+            actionUrl: '/user-tasks',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
       } else {
         await updateDoc(doc(db, 'clubs', selectedClubId, 'tasks', modal.id), taskPayload);
       }

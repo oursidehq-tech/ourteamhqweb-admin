@@ -401,8 +401,31 @@ function PlanBuilder({
   drills, teams, members = [], clubId, user, editingPlan,
   initialSelectedDrills = [], onSaved, onBack
 }) {
+  const defaultTeamId = useMemo(() => {
+    if (!Array.isArray(teams) || teams.length === 0) return '';
+    const uid = user?.uid;
+    const email = String(user?.email || '').toLowerCase();
+    const displayName = String(user?.displayName || '').trim().toLowerCase();
+    const coachTeam = teams.find(t => {
+      if (uid && (t.coachId === uid || t.assistantCoachId === uid || t.headCoachId === uid || t.managerId === uid)) return true;
+      if (uid && Array.isArray(t.coaches) && t.coaches.includes(uid)) return true;
+      if (displayName && (String(t.coachName || '').trim().toLowerCase() === displayName || String(t.assistantCoachName || '').trim().toLowerCase() === displayName)) return true;
+      if (email && String(t.coachEmail || '').trim().toLowerCase() === email) return true;
+      return false;
+    });
+    if (coachTeam) return coachTeam.id;
+    // Also check member doc teamId/teamIds if present
+    const myMember = members.find(m => m.id === uid || m.uid === uid || (email && String(m.email || '').toLowerCase() === email));
+    if (myMember?.teamId && teams.some(t => t.id === myMember.teamId)) return myMember.teamId;
+    if (Array.isArray(myMember?.teamIds) && myMember.teamIds.length > 0) {
+      const first = teams.find(t => myMember.teamIds.includes(t.id));
+      if (first) return first.id;
+    }
+    return '';
+  }, [teams, members, user]);
+
   const blankForm = {
-    title: '', description: '', teamId: '', status: 'draft', isTemplate: false,
+    title: '', description: '', teamId: defaultTeamId, status: 'draft', isTemplate: false,
     visibility: 'private', sharedWithUserIds: []
   };
 
@@ -410,6 +433,7 @@ function PlanBuilder({
   const [planItems, setPlanItems] = useState([]); // { drillId, sortOrder, section, durationOverride, notes }
   const [librarySearch, setLibrarySearch] = useState('');
   const [libCategory, setLibCategory] = useState('all');
+  const [selectedLibDrillIds, setSelectedLibDrillIds] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [scheduleForm, setScheduleForm] = useState({
@@ -468,7 +492,7 @@ function PlanBuilder({
         })));
       }
     } else {
-      setForm(blankForm);
+      setForm(prev => ({ ...blankForm, teamId: prev.teamId || defaultTeamId }));
       if (initialSelectedDrills.length > 0) {
         const items = initialSelectedDrills.map((drill, idx) => {
           let section = 'skill';
@@ -529,6 +553,36 @@ function PlanBuilder({
 
   const updatePlanItem = (item, patch) => {
     setPlanItems(prev => prev.map(i => i.drillId === item.drillId ? { ...i, ...patch } : i));
+  };
+
+  const toggleLibDrillSelect = (drillId) => {
+    setSelectedLibDrillIds(prev =>
+      prev.includes(drillId) ? prev.filter(id => id !== drillId) : [...prev, drillId]
+    );
+  };
+
+  const addSelectedLibDrillsToPlan = () => {
+    const toAdd = drills.filter(d => selectedLibDrillIds.includes(d.id) && !isInPlan(d.id));
+    if (toAdd.length === 0) return;
+    setPlanItems(prev => {
+      const next = [...prev];
+      toAdd.forEach(drill => {
+        let section = 'skill';
+        const cat = (drill.category || '').toLowerCase();
+        if (cat.includes('warm')) section = 'warmup';
+        else if (cat.includes('cool')) section = 'cooldown';
+        else if (cat.includes('game') || cat.includes('tactic')) section = 'game';
+        next.push({
+          drillId: drill.id,
+          sortOrder: next.length,
+          section,
+          durationOverride: null,
+          notes: ''
+        });
+      });
+      return next;
+    });
+    setSelectedLibDrillIds([]);
   };
 
   // Filter library side panel
@@ -902,6 +956,36 @@ function PlanBuilder({
               ))}
             </div>
 
+            {selectedLibDrillIds.length > 0 && (
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                gap: 8, padding: '8px 10px', borderRadius: 8, marginBottom: 10,
+                background: 'rgba(13, 148, 136, 0.1)', border: `1px solid ${DESIGN_TOKENS.primaryTeal}44`
+              }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: DESIGN_TOKENS.primaryTeal }}>
+                  {selectedLibDrillIds.length} selected
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline"
+                    style={{ fontSize: 11, padding: '3px 8px' }}
+                    onClick={() => setSelectedLibDrillIds([])}
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    style={{ fontSize: 11, padding: '3px 10px', background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal }}
+                    onClick={addSelectedLibDrillsToPlan}
+                  >
+                    Add to Plan
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Drill List */}
             <div style={{ maxHeight: 520, overflowY: 'auto', paddingRight: 2 }}>
               {filteredLibrary.length === 0 ? (
@@ -911,6 +995,7 @@ function PlanBuilder({
               ) : (
                 filteredLibrary.map(drill => {
                   const inPlan = isInPlan(drill.id);
+                  const isLibSelected = selectedLibDrillIds.includes(drill.id);
                   const dur = drill.durationMins || parseDurationToMins(drill.duration) || 10;
 
                   return (
@@ -919,13 +1004,27 @@ function PlanBuilder({
                       style={{
                         display: 'flex', alignItems: 'center', gap: 10,
                         padding: '8px 10px', borderRadius: 8, marginBottom: 6,
-                        background: inPlan ? 'rgba(13,148,136,0.08)' : 'var(--bg)',
-                        border: inPlan ? `1px solid ${DESIGN_TOKENS.primaryTeal}55` : '1px solid var(--border)',
+                        background: inPlan ? 'rgba(13,148,136,0.08)' : isLibSelected ? 'rgba(16,185,129,0.08)' : 'var(--bg)',
+                        border: inPlan || isLibSelected ? `1px solid ${DESIGN_TOKENS.primaryTeal}55` : '1px solid var(--border)',
                         cursor: inPlan ? 'default' : 'pointer',
                         transition: 'all 0.15s'
                       }}
                       onClick={() => !inPlan && addDrillToPlan(drill)}
                     >
+                      {!inPlan && (
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); toggleLibDrillSelect(drill.id); }}
+                          title={isLibSelected ? 'Deselect drill' : 'Select drill for batch add'}
+                          style={{
+                            background: 'transparent', border: 'none', padding: 2,
+                            color: isLibSelected ? DESIGN_TOKENS.primaryTeal : 'var(--text-muted)',
+                            cursor: 'pointer', display: 'flex', alignItems: 'center', flexShrink: 0
+                          }}
+                        >
+                          {isLibSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+                        </button>
+                      )}
                       <div style={{ width: 42, height: 42, borderRadius: 6, overflow: 'hidden', flexShrink: 0 }}>
                         <DrillThumbnail drill={drill} size={42} />
                       </div>
@@ -1656,6 +1755,7 @@ export default function TrainingCenter() {
   const [sessions, setSessions] = useState([]);
   const [loadingPlans, setLoadingPlans] = useState(true);
   const [teams, setTeams] = useState([]);
+  const [members, setMembers] = useState([]);
   const [planView, setPlanView] = useState('list'); // 'list' | 'builder'
   const [editingPlan, setEditingPlan] = useState(null);
   const [pendingDrillsForBuilder, setPendingDrillsForBuilder] = useState([]);
@@ -1681,6 +1781,11 @@ export default function TrainingCenter() {
     });
 
     const unsubSessions = trainingService.subscribeSessions(selectedClubId, setSessions);
+
+    // Fetch club members for coach sharing picker & team matching
+    getDocs(collection(db, 'clubs', selectedClubId, 'members')).then(mSnap => {
+      setMembers(mSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }).catch(() => setMembers([]));
 
     // Fetch teams
     getDocs(query(collection(db, 'clubs', selectedClubId, 'teams'), orderBy('name'))).then(snap => {

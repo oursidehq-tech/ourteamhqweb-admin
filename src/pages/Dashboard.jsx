@@ -67,7 +67,7 @@ const ROLE_COLORS = {
 };
 
 export default function Dashboard() {
-  const { selectedClubId, selectedClub } = useClub();
+  const { selectedClubId, selectedClub, loading: clubLoading } = useClub();
   const { isSuperAdmin } = useAuth();
   const navigate = useNavigate();
 
@@ -338,11 +338,11 @@ export default function Dashboard() {
 
       {/* Hero Stats */}
       <div className="stats-marquee">
-        <StatsCard icon={Users} label="Total Members" value={stats.members} trend={`${stats.teams} teams`} color="#0D9488" />
-        <StatsCard icon={DollarSign} label="Shop Revenue" value={formatMoney(stats.totalRevenue)} trend={`${stats.orders} orders`} color="#10B981" />
-        <StatsCard icon={ShoppingBag} label="Avg Order Value" value={formatMoney(avgOrderValue)} trend={`${formatMoney(revenueThisWeek)} this week`} color="#3B82F6" />
-        <StatsCard icon={ListChecks} label="Open Tasks" value={pendingTaskCount} trend={pendingApprovalsTotal > 0 ? `${pendingApprovalsTotal} need review` : 'All clear'} color="#F59E0B" />
-        <StatsCard icon={Calendar} label="Upcoming Events" value={upcomingEvents.length} trend={stats.events > 0 ? `${stats.events} total` : 'None yet'} color="#0D9488" />
+        <StatsCard icon={Users} label="Total Members" value={loading || clubLoading ? '—' : stats.members} trend={loading || clubLoading ? 'Loading…' : `${stats.teams} teams`} color="#0D9488" />
+        <StatsCard icon={DollarSign} label="Shop Revenue" value={loading || clubLoading ? '—' : formatMoney(stats.totalRevenue)} trend={loading || clubLoading ? 'Loading…' : `${stats.orders} orders`} color="#10B981" />
+        <StatsCard icon={ShoppingBag} label="Avg Order Value" value={loading || clubLoading ? '—' : formatMoney(avgOrderValue)} trend={loading || clubLoading ? 'Loading…' : `${formatMoney(revenueThisWeek)} this week`} color="#3B82F6" />
+        <StatsCard icon={ListChecks} label="Open Tasks" value={loading || clubLoading ? '—' : pendingTaskCount} trend={loading || clubLoading ? 'Loading…' : (pendingApprovalsTotal > 0 ? `${pendingApprovalsTotal} need review` : 'All clear')} color="#F59E0B" />
+        <StatsCard icon={Calendar} label="Upcoming Events" value={loading || clubLoading ? '—' : upcomingEvents.length} trend={loading || clubLoading ? 'Loading…' : (stats.events > 0 ? `${stats.events} total` : 'None yet')} color="#0D9488" />
       </div>
 
       {/* Live Match Spotlight */}

@@ -7,7 +7,7 @@ import { ThumbsUp, MessageSquare, Send, Calendar, Users, Trophy, Eye, Plus, Tras
 import Modal from '../components/Modal';
 
 export default function UserFeed() {
-  const { selectedClubId, selectedClub } = useClub();
+  const { selectedClubId, selectedClub, loading: clubLoading } = useClub();
   const { profile, user, joinClubWithCode } = useAuth();
   const [joinCode, setJoinCode] = useState('');
   const [joiningClub, setJoiningClub] = useState(false);
@@ -178,6 +178,18 @@ export default function UserFeed() {
     }
     setJoiningClub(false);
   };
+
+  if (clubLoading) {
+    return (
+      <div style={{ maxWidth: '640px', margin: '64px auto', padding: '24px', textAlign: 'center' }}>
+        <div className="card shadow-sm" style={{ border: '1px solid var(--border)', background: '#ffffff', borderRadius: '16px', padding: '40px' }}>
+          <Activity size={32} className="animate-pulse" style={{ color: 'var(--primary)', marginBottom: '12px' }} />
+          <h3 style={{ margin: '0 0 6px 0', fontSize: '18px', fontWeight: 700 }}>Loading your club…</h3>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: 0 }}>Syncing club feed, fixtures, and teams.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!selectedClubId) {
     return (

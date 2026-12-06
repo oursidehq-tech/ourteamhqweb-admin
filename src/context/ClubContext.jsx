@@ -18,6 +18,7 @@ export function ClubProvider({ children }) {
   const [allClubs, setAllClubs] = useState([]);
   const [selectedClubId, setSelectedClubId] = useState('');
   const [loading, setLoading] = useState(true);
+  const [discovering, setDiscovering] = useState(false);
   const [discoveredMemberships, setDiscoveredMemberships] = useState([]);
   const probedKeyRef = useRef('');
 
@@ -76,6 +77,7 @@ export function ClubProvider({ children }) {
     };
 
     const discover = async () => {
+      setDiscovering(true);
       const found = [];
 
       // 1. Check clubs where user is ownerId, createdBy, contact email, or in keyPeople
@@ -177,12 +179,16 @@ export function ClubProvider({ children }) {
         })
       );
 
-      if (cancelled) return;
+      if (cancelled) {
+        setDiscovering(false);
+        return;
+      }
       setDiscoveredMemberships(found);
 
       if (found.length > 0 && typeof mergeDiscoveredMemberships === 'function') {
         mergeDiscoveredMemberships(found);
       }
+      setDiscovering(false);
     };
 
     discover();
@@ -253,6 +259,8 @@ export function ClubProvider({ children }) {
   const selectedClub = clubs.find(c => c.id === selectedClubId) || null;
   const activeMembership = effectiveMemberships.find(m => m.clubId === selectedClubId) || null;
 
+  const isClubContextLoading = loading || discovering || (clubs.length > 0 && !selectedClubId);
+
   return (
     <ClubContext.Provider value={{
       clubs,
@@ -262,7 +270,7 @@ export function ClubProvider({ children }) {
       selectedClub,
       activeMembership,
       effectiveMemberships,
-      loading,
+      loading: isClubContextLoading,
       refreshClubs: fetchClubs,
     }}>
       {children}

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { DESIGN_TOKENS } from '../services/trainingService';
 
-const DEFAULT_TEMPLATES = [
+export const DEFAULT_TEMPLATES = [
   {
     id: 'tpl-registration-day',
     name: 'Registration Day',

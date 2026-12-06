@@ -5,39 +5,9 @@ import { useClub } from '../context/ClubContext';
 import Modal from '../components/Modal';
 import MultiSelect from '../components/MultiSelect';
 import { Search, Plus, Edit2, Trash2, Calendar, RefreshCw, Eye, MapPin, Clock, Users, CheckCircle2, AlertCircle, Check, ListChecks, User } from 'lucide-react';
+import { DEFAULT_TEMPLATES } from './EventChecklists';
 
-const FALLBACK_CHECKLIST_TEMPLATES = [
-  {
-    id: 'tpl-reg-day',
-    name: 'Registration Day',
-    tasks: [
-      { id: 't1', step: 1, title: 'Book venue & oval access' },
-      { id: 't2', step: 2, title: 'Prepare player packs & jerseys' },
-      { id: 't3', step: 3, title: 'Set up registration desk & check-in' },
-      { id: 't4', step: 4, title: 'Organise volunteers & canteen roster' },
-      { id: 't5', step: 5, title: 'Confirm first aid kit & safety officer' }
-    ]
-  },
-  {
-    id: 'tpl-gala-day',
-    name: 'Gala Day / Carnival',
-    tasks: [
-      { id: 'tp1', step: 1, title: 'Confirm field bookings & line markings' },
-      { id: 'tp2', step: 2, title: 'Publish fixture draw to teams' },
-      { id: 'tp3', step: 3, title: 'Arrange catering & refreshments' },
-      { id: 'tp4', step: 4, title: 'Schedule first aid & ground marshals' }
-    ]
-  },
-  {
-    id: 'tpl-presentation',
-    name: 'Presentation Night',
-    tasks: [
-      { id: 'tpn1', step: 1, title: 'Book clubhouse or function venue' },
-      { id: 'tpn2', step: 2, title: 'Order trophies, medals & awards' },
-      { id: 'tpn3', step: 3, title: 'Send invitations & collect RSVPs' }
-    ]
-  }
-];
+const FALLBACK_CHECKLIST_TEMPLATES = DEFAULT_TEMPLATES;
 
 const copyTasksFromTemplate = (template) => {
   if (!template || !Array.isArray(template.tasks)) return [];
@@ -92,7 +62,7 @@ export default function EventsPage() {
       setMembers(membersSnap.docs.map(d => {
         const data = d.data();
         const name = data.displayName || data.name || data.fullName || [data.firstName, data.lastName].filter(Boolean).join(' ') || data.email || d.id;
-        return { id: d.id, name };
+        return { id: d.id, uid: data.uid || data.userId || d.id, name };
       }));
 
       const teamsSnap = await getDocs(collection(db, 'clubs', selectedClubId, 'teams'));
@@ -371,10 +341,12 @@ export default function EventsPage() {
     const ownerName = assigneeForm.name.trim();
     const ownerType = assigneeForm.type || 'user';
     const ownerId = assigneeForm.id || '';
+    const matchedMember = ownerType === 'user' ? members.find(m => m.id === ownerId || m.uid === ownerId) : null;
+    const recipientUid = matchedMember?.uid || ownerId || '';
 
     const nextTasks = checklistTasks.map(t => {
       if (t.id === assignModalTask.id) {
-        const updatedOwners = [...(t.owners || []), { id: ownerId, name: ownerName, type: ownerType }];
+        const updatedOwners = [...(t.owners || []), { id: recipientUid || ownerId, name: ownerName, type: ownerType }];
         return { ...t, owners: updatedOwners };
       }
       return t;
@@ -389,8 +361,8 @@ export default function EventsPage() {
         eventId: viewingEvent?.id || '',
         eventTitle: viewingEvent?.title || 'Event',
         source: `Assigned via ${viewingEvent?.title || 'Event'} checklist`,
-        assigneeId: ownerType === 'user' ? ownerId : '',
-        assignedUserId: ownerType === 'user' ? ownerId : '',
+        assigneeId: ownerType === 'user' ? (recipientUid || ownerId) : '',
+        assignedUserId: ownerType === 'user' ? (recipientUid || ownerId) : '',
         assigneeName: ownerName,
         assignedGroupId: ownerType === 'group' ? ownerId : (ownerType === 'team' ? ownerId : ''),
         teamId: ownerType === 'team' ? ownerId : '',
@@ -407,13 +379,17 @@ export default function EventsPage() {
         title: `New event task assigned: ${assignModalTask.title}`,
         message: `You have been assigned "${assignModalTask.title}" for ${viewingEvent?.title || 'an upcoming event'}.`,
         body: `You have been assigned "${assignModalTask.title}" for ${viewingEvent?.title || 'an upcoming event'}.`,
-        recipientId: ownerId || 'all',
+        recipientId: recipientUid || ownerId || 'all',
+        userId: ownerType === 'user' ? (recipientUid || ownerId) : '',
+        uid: ownerType === 'user' ? (recipientUid || ownerId) : '',
+        targetUserIds: ownerType === 'user' && (recipientUid || ownerId) ? [recipientUid || ownerId] : [],
         category: 'duties',
         type: 'duties',
         subType: 'duty_assigned',
         clubId: selectedClubId,
         read: false,
-        actionText: 'View my tasks',
+        status: 'unread',
+        actionText: 'View my duty',
         actionUrl: '/user-tasks',
         meta: {
           eventId: viewingEvent?.id || '',

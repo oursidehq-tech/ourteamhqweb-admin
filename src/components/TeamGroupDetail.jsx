@@ -59,6 +59,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
   });
   const [loadingTab, setLoadingTab] = useState(false);
   const [complianceRecords, setComplianceRecords] = useState([]);
+  const [complianceForms, setComplianceForms] = useState([]);
 
   // Updates Subtab: 'published' | 'drafts'
   const [updatesSubTab, setUpdatesSubTab] = useState('published');
@@ -190,16 +191,18 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
   const fetchTabData = async () => {
     setLoadingTab(true);
     try {
-      const [postsSnap, matchesSnap, tasksSnap, eventsSnap, sessionsSnap, complianceList] = await Promise.all([
+      const [postsSnap, matchesSnap, tasksSnap, eventsSnap, sessionsSnap, complianceList, formsList] = await Promise.all([
         getDocs(query(collection(db, 'clubs', selectedClubId, 'posts'), orderBy('createdAt', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'posts'))),
         getDocs(collection(db, 'clubs', selectedClubId, 'leagueFixtures')).catch(() => ({ docs: [] })),
         getDocs(collection(db, 'clubs', selectedClubId, 'tasks')).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'clubs', selectedClubId, 'events'), orderBy('date', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'events'))),
         getDocs(query(collection(db, 'clubs', selectedClubId, 'trainingSessions'), orderBy('scheduledAt', 'desc'))).catch(() => getDocs(collection(db, 'clubs', selectedClubId, 'trainingSessions'))),
-        complianceService.getStaffCompliance(selectedClubId).catch(() => [])
+        complianceService.getStaffCompliance(selectedClubId).catch(() => []),
+        complianceService.getComplianceForms(selectedClubId).catch(() => [])
       ]);
 
       setComplianceRecords(complianceList || []);
+      setComplianceForms(formsList || []);
       const allPosts = postsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       const allMatches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
       const allTasks = tasksSnap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -324,26 +327,78 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
     return (tabData.posts || []).filter(p => updatesSubTab === 'published' ? p.status !== 'draft' : p.status === 'draft');
   }, [tabData.posts, updatesSubTab]);
 
+  const shortComplianceName = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return 'Compliance';
+    if (/working with children|wwcc/i.test(s)) return 'WWCC';
+    if (/blue\s*card/i.test(s)) return 'Blue Card';
+    if (/first\s*aid/i.test(s)) return 'First Aid';
+    if (/\bcpr\b/i.test(s)) return 'CPR';
+    if (/coach/i.test(s)) return 'Coaching';
+    return s.length > 16 ? `${s.slice(0, 14)}…` : s;
+  };
+
+  const statusColors = (calcStatus) => {
+    if (['Expired', 'Missing', 'Rejected'].includes(calcStatus)) {
+      return { indicator: 'red', color: '#DC2626', bg: '#FEE2E2' };
+    }
+    if (['Expiring soon', 'Pending review'].includes(calcStatus)) {
+      return { indicator: 'amber', color: '#D97706', bg: '#FEF3C7' };
+    }
+    return { indicator: 'green', color: '#059669', bg: '#DCFCE7' };
+  };
+
   const getStaffComplianceStatus = (staffId, staffName) => {
     if (!staffName) {
-      return { indicator: 'unassigned', label: 'Not assigned', color: '#94A3B8', bg: '#F1F5F9' };
+      return { indicator: 'unassigned', label: 'Not assigned', color: '#94A3B8', bg: '#F1F5F9', badges: [] };
     }
     const nameLower = String(staffName).trim().toLowerCase();
     const records = complianceRecords.filter(c =>
       (staffId && (c.uid === staffId || c.memberId === staffId || c.userId === staffId)) ||
-      (nameLower && String(c.name || c.memberName || '').trim().toLowerCase() === nameLower)
+      (nameLower && String(c.name || c.memberName || c.userName || '').trim().toLowerCase() === nameLower)
     );
-    if (records.length === 0) {
-      return { indicator: 'amber', label: 'Action needed', color: '#D97706', bg: '#FEF3C7' };
+
+    const badges = [];
+    const seen = new Set();
+
+    records.forEach(r => {
+      const calc = complianceService.calculateStatus(r, r);
+      const rawTitle = r.formTitle || r.title || r.type || r.category || r.checkType || 'WWCC';
+      const short = shortComplianceName(rawTitle);
+      if (!seen.has(short.toLowerCase())) {
+        seen.add(short.toLowerCase());
+        const tone = statusColors(calc);
+        badges.push({ label: short, status: calc, ...tone });
+      }
+    });
+
+    // Also include required club compliance forms that are missing for this staff member
+    (complianceForms || []).forEach(form => {
+      if (form.isDeleted || form.active === false) return;
+      const short = shortComplianceName(form.title || form.name || form.type);
+      if (!seen.has(short.toLowerCase())) {
+        seen.add(short.toLowerCase());
+        badges.push({ label: short, status: 'Missing', indicator: 'red', color: '#DC2626', bg: '#FEE2E2' });
+      }
+    });
+
+    if (badges.length === 0) {
+      return {
+        indicator: 'amber',
+        label: 'Action needed',
+        color: '#D97706',
+        bg: '#FEF3C7',
+        badges: [{ label: 'WWCC Pending', status: 'Pending', indicator: 'amber', color: '#D97706', bg: '#FEF3C7' }]
+      };
     }
-    const statuses = records.map(r => complianceService.calculateStatus(r, r));
-    if (statuses.some(s => ['Expired', 'Missing', 'Rejected'].includes(s))) {
-      return { indicator: 'red', label: 'Not compliant', color: '#DC2626', bg: '#FEE2E2' };
+
+    if (badges.some(b => b.indicator === 'red')) {
+      return { indicator: 'red', label: 'Not compliant', color: '#DC2626', bg: '#FEE2E2', badges };
     }
-    if (statuses.some(s => ['Expiring soon', 'Pending review'].includes(s))) {
-      return { indicator: 'amber', label: 'Action needed', color: '#D97706', bg: '#FEF3C7' };
+    if (badges.some(b => b.indicator === 'amber')) {
+      return { indicator: 'amber', label: 'Action needed', color: '#D97706', bg: '#FEF3C7', badges };
     }
-    return { indicator: 'green', label: 'Compliant', color: '#059669', bg: '#DCFCE7' };
+    return { indicator: 'green', label: 'Compliant', color: '#059669', bg: '#DCFCE7', badges };
   };
 
   // Staff list for Admin Overview
@@ -360,9 +415,10 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
         complianceLabel: comp.label,
         complianceColor: comp.color,
         complianceBg: comp.bg,
+        badges: comp.badges || [],
       };
     });
-  }, [currentItem, complianceRecords]);
+  }, [currentItem, complianceRecords, complianceForms]);
 
   // Live next match & next training session for Admin Overview (same live data as User view)
   const nextAdminMatch = useMemo(() => {
@@ -371,7 +427,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
       .filter(e => e.type === 'match' || e.category === 'match' || e.category === 'fixture')
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const upcoming = matches.filter(m => (m.date || '') >= today);
-    return upcoming[0] || matches[0] || null;
+    return upcoming[0] || null;
   }, [tabData.events]);
 
   const nextAdminSession = useMemo(() => {
@@ -842,23 +898,25 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                           <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>Not assigned</span>
                         )}
                       </div>
-                      <div style={{ textAlign: 'right', minWidth: '120px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '8px' }}>
+                      <div style={{ textAlign: 'right', minWidth: '160px', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }}>
                         {st.status !== 'unassigned' ? (
                           <>
-                            <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              fontSize: '11px',
-                              fontWeight: 700,
-                              padding: '2px 8px',
-                              borderRadius: '999px',
-                              background: st.complianceBg,
-                              color: st.complianceColor,
-                            }}>
-                              <span style={{ display: 'inline-block', width: '7px', height: '7px', borderRadius: '50%', backgroundColor: st.complianceColor }} />
-                              {st.complianceLabel}
-                            </span>
+                            {(st.badges && st.badges.length > 0 ? st.badges.slice(0, 3) : [{ label: st.complianceLabel, color: st.complianceColor, bg: st.complianceBg }]).map((b, bi) => (
+                              <span key={bi} title={`${b.label}: ${b.status || st.complianceLabel}`} style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                background: b.bg,
+                                color: b.color,
+                              }}>
+                                <span style={{ display: 'inline-block', width: '6px', height: '6px', borderRadius: '50%', backgroundColor: b.color }} />
+                                {b.label}
+                              </span>
+                            ))}
                             <button
                               onClick={() => openStaffModal(st.role)}
                               title="Change staff assignment"
@@ -1086,27 +1144,30 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                         color: comp.color,
                         bg: comp.bg,
                         indicator: comp.indicator,
+                        badges: comp.badges || [],
                         isFilled: !!assignedName,
                       };
                       return (
                       <tr key={st.role} style={{ borderBottom: idx < 4 ? '1px solid #F1F5F9' : 'none' }}>
-                        <td style={{ padding: '12px 0', fontWeight: 700, fontSize: '13px', color: '#0F172A', width: '30%' }}>
+                        <td style={{ padding: '12px 0', fontWeight: 700, fontSize: '13px', color: '#0F172A', width: '26%' }}>
                           {st.role}
                         </td>
                         <td style={{ padding: '12px 8px', fontSize: '13px', color: st.indicator === 'amber' ? '#D97706' : st.indicator === 'red' ? '#DC2626' : st.isFilled ? '#0F172A' : '#94A3B8' }}>
                           {st.name || 'Not assigned'}
                         </td>
-                        <td style={{ padding: '12px 0', textAlign: 'right', width: '36%' }}>
+                        <td style={{ padding: '12px 0', textAlign: 'right', width: '44%' }}>
                           {st.isFilled ? (
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
-                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', fontWeight: 700, color: st.color, background: st.bg, padding: '2px 8px', borderRadius: '999px' }}>
-                                {st.indicator === 'green' ? (
-                                  <CheckCircle2 size={13} color={st.color} />
-                                ) : (
-                                  <AlertTriangle size={13} color={st.color} />
-                                )}
-                                {st.status}
-                              </span>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px', flexWrap: 'wrap' }}>
+                              {(st.badges.length > 0 ? st.badges.slice(0, 3) : [{ label: st.status, color: st.color, bg: st.bg, indicator: st.indicator }]).map((b, bi) => (
+                                <span key={bi} title={`${b.label}: ${b.status || st.status}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: 700, color: b.color, background: b.bg, padding: '2px 8px', borderRadius: '999px' }}>
+                                  {b.indicator === 'green' ? (
+                                    <CheckCircle2 size={12} color={b.color} />
+                                  ) : (
+                                    <AlertTriangle size={12} color={b.color} />
+                                  )}
+                                  {b.label}
+                                </span>
+                              ))}
                               <button
                                 onClick={() => openStaffModal(st.role)}
                                 className="btn btn-outline"
