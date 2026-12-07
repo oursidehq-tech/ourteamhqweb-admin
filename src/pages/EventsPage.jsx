@@ -272,6 +272,26 @@ export default function EventsPage() {
           createdBy: 'admin',
           createdAt: serverTimestamp()
         });
+
+        // Notify players & parents when a match or club event is added
+        const isMatchEvent = ['match', 'game', 'fixture'].includes(String(form.type || '').toLowerCase());
+        const targetTeamLabel = selectedTeams.map(t => t.name).join(', ');
+        await addDoc(collection(db, 'clubs', selectedClubId, 'notifications'), {
+          title: isMatchEvent ? `New match scheduled: ${eventPayload.title}` : `New event scheduled: ${eventPayload.title}`,
+          message: `${eventPayload.title}${targetTeamLabel ? ` (${targetTeamLabel})` : ''} on ${eventPayload.date}${eventPayload.startTime ? ` at ${eventPayload.startTime}` : ''}${eventPayload.location ? ` • ${eventPayload.location}` : ''}.`,
+          recipientId: 'all',
+          category: 'teams',
+          type: 'teams',
+          subType: isMatchEvent ? 'match_scheduled' : 'event_scheduled',
+          clubId: selectedClubId,
+          read: false,
+          status: 'unread',
+          actionText: isMatchEvent ? 'View match' : 'View schedule',
+          actionUrl: '/user-teams',
+          meta: { eventId: ref.id, date: eventPayload.date },
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       } else {
         await updateDoc(doc(db, 'clubs', selectedClubId, 'events', modal.id), eventPayload);
       }

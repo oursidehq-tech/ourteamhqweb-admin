@@ -36,9 +36,17 @@ export default function UserFeed() {
       setPosts(postsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       
       const matchesSnap = await getDocs(collection(db, 'clubs', selectedClubId, 'events'));
+      const today = new Date().toISOString().slice(0, 10);
       const allMatches = matchesSnap.docs
         .map(d => ({ id: d.id, ...d.data() }))
-        .filter(e => e.type === 'game');
+        .filter(e => {
+          if (e.isDeleted === true) return false;
+          const kind = String(e.type || e.category || '').toLowerCase();
+          const isMatch = kind === 'game' || kind === 'match' || kind === 'fixture';
+          const isUpcoming = (e.date || '') >= today;
+          return isMatch && isUpcoming;
+        })
+        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.startTime || a.time || '').localeCompare(b.startTime || b.time || ''));
       setMatches(allMatches);
     } catch (err) {
       console.error('Feed fetch failed:', err);

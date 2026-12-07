@@ -398,31 +398,10 @@ function PlanItemRow({
 
 // ─── Plan Builder View (Focused Editor + Side Panel) ──────────────────────────
 function PlanBuilder({
-  drills, teams, members = [], clubId, user, editingPlan,
+  drills, teams, members = [], clubId, user, profile, editingPlan,
   initialSelectedDrills = [], onSaved, onBack
 }) {
-  const defaultTeamId = useMemo(() => {
-    if (!Array.isArray(teams) || teams.length === 0) return '';
-    const uid = user?.uid;
-    const email = String(user?.email || '').toLowerCase();
-    const displayName = String(user?.displayName || '').trim().toLowerCase();
-    const coachTeam = teams.find(t => {
-      if (uid && (t.coachId === uid || t.assistantCoachId === uid || t.headCoachId === uid || t.managerId === uid)) return true;
-      if (uid && Array.isArray(t.coaches) && t.coaches.includes(uid)) return true;
-      if (displayName && (String(t.coachName || '').trim().toLowerCase() === displayName || String(t.assistantCoachName || '').trim().toLowerCase() === displayName)) return true;
-      if (email && String(t.coachEmail || '').trim().toLowerCase() === email) return true;
-      return false;
-    });
-    if (coachTeam) return coachTeam.id;
-    // Also check member doc teamId/teamIds if present
-    const myMember = members.find(m => m.id === uid || m.uid === uid || (email && String(m.email || '').toLowerCase() === email));
-    if (myMember?.teamId && teams.some(t => t.id === myMember.teamId)) return myMember.teamId;
-    if (Array.isArray(myMember?.teamIds) && myMember.teamIds.length > 0) {
-      const first = teams.find(t => myMember.teamIds.includes(t.id));
-      if (first) return first.id;
-    }
-    return '';
-  }, [teams, members, user]);
+  const defaultTeamId = '';
 
   const blankForm = {
     title: '', description: '', teamId: defaultTeamId, status: 'draft', isTemplate: false,
@@ -492,7 +471,7 @@ function PlanBuilder({
         })));
       }
     } else {
-      setForm(prev => ({ ...blankForm, teamId: prev.teamId || defaultTeamId }));
+      setForm(blankForm);
       if (initialSelectedDrills.length > 0) {
         const items = initialSelectedDrills.map((drill, idx) => {
           let section = 'skill';
@@ -603,6 +582,21 @@ function PlanBuilder({
     setIsSaving(true);
     try {
       const selectedTeam = teams.find(t => t.id === form.teamId);
+      const ownerDisplayName =
+        profile?.displayName ||
+        user?.displayName ||
+        members.find(m => m.id === user?.uid || m.uid === user?.uid)?.displayName ||
+        (user?.email ? user.email.split('@')[0] : '') ||
+        'Coach';
+      const sharedIds = form.visibility === 'shared' ? (form.sharedWithUserIds || []) : [];
+      const sharedLabels = form.visibility === 'shared'
+        ? (sharedIds.length > 0
+          ? sharedIds.map(id => {
+              const m = members.find(x => x.id === id || x.uid === id);
+              return m?.displayName || m?.name || m?.email || 'Coach';
+            })
+          : ['All Club Coaches'])
+        : [];
       const payload = {
         title: form.title.trim(),
         description: form.description.trim(),
@@ -613,11 +607,13 @@ function PlanBuilder({
         isTemplate: saveAsTemplate || form.isTemplate,
         visibility: form.visibility || 'private',
         isPrivate: (form.visibility || 'private') === 'private',
-        sharedWithUserIds: form.visibility === 'shared' ? (form.sharedWithUserIds || []) : [],
+        sharedWithUserIds: sharedIds,
+        sharedWithLabels: sharedLabels,
         drillIds: planItems.map(i => i.drillId),
         planItems: planItems.map((i, idx) => ({ ...i, sortOrder: idx })),
         durationMins: totalDurationMins,
         createdBy: user?.uid || '',
+        createdByName: editingPlan?.createdByName || ownerDisplayName,
         assignedGroupId: form.teamId || null,
         assignedGroupIds: form.teamId ? [form.teamId, form.teamId.toLowerCase()] : [],
         groupType: form.teamId ? 'Team' : 'Club'
@@ -1143,9 +1139,17 @@ function PlanBuilder({
 
 // ─── Plans List & Scheduled Sessions View ─────────────────────────────────────
 function PlansList({
-  plans, drills, sessions, teams, clubId, user,
+  plans, drills, sessions, teams, members = [], clubId, user,
   onEdit, onDelete, onDuplicate, onCreateNew, onDeleteSession
 }) {
+  const resolveOwnerName = (plan) => {
+    if (plan?.createdByName && plan.createdByName !== 'Coach') return plan.createdByName;
+    if (plan?.createdBy) {
+      const m = members.find(x => x.id === plan.createdBy || x.uid === plan.createdBy || x.userId === plan.createdBy);
+      if (m) return m.displayName || m.name || m.email || 'Coach';
+    }
+    return plan?.createdByName || 'Coach';
+  };
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('all'); // all, active, templates, draft
   const [viewingPlan, setViewingPlan] = useState(null);
@@ -1302,7 +1306,7 @@ function PlansList({
                       {p.title}
                     </td>
                     <td style={{ padding: '12px 12px', fontSize: '12px', color: '#64748B' }}>
-                      {p.createdByName || 'Coach'}
+                      {resolveOwnerName(p)}
                     </td>
                     <td style={{ padding: '12px 12px', fontSize: '12px', color: isShared ? '#0D9488' : '#64748B', fontWeight: isShared ? 700 : 500 }}>
                       {accessText}
@@ -1360,7 +1364,7 @@ function PlansList({
             <div style={{ marginBottom: '14px' }}>
               <span style={{ fontSize: '12px', color: '#64748B' }}>Owner: </span>
               <strong style={{ fontSize: '13px', color: '#0F172A' }}>
-                {selectedPlanForAccess.createdByName || 'Coach'}
+                {resolveOwnerName(selectedPlanForAccess)}
               </strong>
             </div>
 
@@ -1406,45 +1410,55 @@ function PlansList({
             </div>
 
             {/* Session Team (scheduling only) */}
-            <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '16px', marginTop: '16px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', marginBottom: '6px' }}>
-                Session team (scheduling only):
-              </div>
-              <div style={{ fontWeight: 800, fontSize: '14px', color: '#0D9488', marginBottom: '4px' }}>
-                {selectedPlanForAccess.sessionTeamName || selectedPlanForAccess.teamName || 'U17 Nev Blair'}
-              </div>
-              <div style={{ fontSize: '12px', color: '#334155', marginBottom: '2px' }}>
-                Tue 10 Nov 2026 • 5:00 pm
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '14px' }}>
-                Main Oval
-              </div>
+            {(() => {
+              const linkedSession = sessions.find(s => s.planId === selectedPlanForAccess.id);
+              const sessionTeam = linkedSession?.teamName || selectedPlanForAccess.sessionTeamName || selectedPlanForAccess.teamName || 'No team assigned';
+              const sessionTime = linkedSession?.scheduledAt
+                ? new Date(linkedSession.scheduledAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+                : 'Not scheduled yet';
+              const sessionVenue = linkedSession?.location || (linkedSession ? 'Main Oval' : '—');
+              return (
+                <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '16px', marginTop: '16px' }}>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F172A', marginBottom: '6px' }}>
+                    Session team (scheduling only):
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#0D9488', marginBottom: '4px' }}>
+                    {sessionTeam}
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#334155', marginBottom: '2px' }}>
+                    {sessionTime}
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '14px' }}>
+                    {sessionVenue}
+                  </div>
 
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  className="btn btn-outline btn-sm"
-                  onClick={() => onEdit(selectedPlanForAccess)}
-                  style={{ flex: 1, fontSize: '12px' }}
-                >
-                  Edit in Builder
-                </button>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => {
-                    setQuickSchedulePlan(selectedPlanForAccess);
-                    setQuickScheduleForm({
-                      teamId: selectedPlanForAccess.teamId || '',
-                      scheduledAt: '',
-                      location: '',
-                      locked: false
-                    });
-                  }}
-                  style={{ flex: 1, background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal, fontSize: '12px' }}
-                >
-                  Schedule
-                </button>
-              </div>
-            </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => onEdit(selectedPlanForAccess)}
+                      style={{ flex: 1, fontSize: '12px' }}
+                    >
+                      Edit in Builder
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setQuickSchedulePlan(selectedPlanForAccess);
+                        setQuickScheduleForm({
+                          teamId: selectedPlanForAccess.teamId || '',
+                          scheduledAt: '',
+                          location: '',
+                          locked: false
+                        });
+                      }}
+                      style={{ flex: 1, background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal, fontSize: '12px' }}
+                    >
+                      Schedule
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
           </div>
         )}
@@ -1729,7 +1743,7 @@ function PlansList({
 // ─── Main TrainingCenter Component ────────────────────────────────────────────
 export default function TrainingCenter() {
   const { selectedClubId } = useClub();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
 
   // Top-level tab: 'library' | 'plans'
   const [mainTab, setMainTab] = useState('library');
@@ -2164,6 +2178,7 @@ export default function TrainingCenter() {
               drills={drills}
               sessions={sessions}
               teams={teams}
+              members={members}
               clubId={selectedClubId}
               user={user}
               onEdit={plan => {
@@ -2189,6 +2204,7 @@ export default function TrainingCenter() {
               members={members}
               clubId={selectedClubId}
               user={user}
+              profile={profile}
               editingPlan={editingPlan}
               initialSelectedDrills={pendingDrillsForBuilder}
               onBack={() => {

@@ -349,14 +349,24 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
   };
 
   const getStaffComplianceStatus = (staffId, staffName) => {
-    if (!staffName) {
+    if (!staffName && !staffId) {
       return { indicator: 'unassigned', label: 'Not assigned', color: '#94A3B8', bg: '#F1F5F9', badges: [] };
     }
-    const nameLower = String(staffName).trim().toLowerCase();
-    const records = complianceRecords.filter(c =>
-      (staffId && (c.uid === staffId || c.memberId === staffId || c.userId === staffId)) ||
-      (nameLower && String(c.name || c.memberName || c.userName || '').trim().toLowerCase() === nameLower)
+    const nameLower = String(staffName || '').trim().toLowerCase();
+    const matchedMember = (allClubMembers || []).find(m =>
+      (staffId && (m.id === staffId || m.uid === staffId || m.userId === staffId)) ||
+      (nameLower && String(m.displayName || m.name || m.fullName || '').trim().toLowerCase() === nameLower)
     );
+    const candidateIds = new Set([staffId, matchedMember?.id, matchedMember?.uid, matchedMember?.userId].filter(Boolean));
+    const candidateEmail = String(matchedMember?.email || '').trim().toLowerCase();
+
+    const records = complianceRecords.filter(c => {
+      const recIds = [c.uid, c.memberId, c.userId, c.id].filter(Boolean);
+      if (recIds.some(id => candidateIds.has(id))) return true;
+      if (candidateEmail && String(c.email || c.userEmail || '').trim().toLowerCase() === candidateEmail) return true;
+      const recName = String(c.name || c.memberName || c.userName || c.applicantName || c.displayName || c.fullName || '').trim().toLowerCase();
+      return Boolean(nameLower && recName === nameLower);
+    });
 
     const badges = [];
     const seen = new Set();

@@ -6,14 +6,13 @@ import { useAuth } from '../context/AuthContext';
 import { ListChecks, ClipboardList, CheckCircle, Clock, AlertTriangle, UserCheck, Calendar, Info, CheckCircle2 } from 'lucide-react';
 
 export default function UserTasks() {
-  const { selectedClubId, selectedClub } = useClub();
+  const { selectedClubId, selectedClub, activeMembership, loading: clubLoading } = useClub();
   const { user, profile } = useAuth();
   
   const [tasks, setTasks] = useState([]);
   const [rosters, setRosters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('tasks'); // 'tasks', 'shifts', 'volunteer'
-  const { activeMembership } = useClub();
 
   const fetchTasksData = async () => {
     if (!selectedClubId) {
@@ -168,6 +167,18 @@ export default function UserTasks() {
       alert('Failed to resign: ' + err.message);
     }
   };
+
+  if (clubLoading) {
+    return (
+      <div style={{ maxWidth: '900px', margin: '48px auto', padding: '24px', textAlign: 'center' }}>
+        <div className="card" style={{ padding: '40px 24px', borderRadius: '16px', border: '1px solid var(--border)', background: '#fff' }}>
+          <Clock size={30} className="animate-spin" style={{ color: 'var(--primary)', marginBottom: '12px' }} />
+          <h3 style={{ margin: '0 0 6px' }}>Loading duties &amp; shifts…</h3>
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)' }}>Syncing your club tasks and volunteer rosters.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto', padding: '24px' }}>

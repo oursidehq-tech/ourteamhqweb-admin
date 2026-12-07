@@ -30,6 +30,21 @@ import BookingManager from './pages/BookingManager';
 import FinanceReport from './pages/FinanceReport';
 import SponsorsPage from './pages/SponsorsPage';
 import AuditLogsPage from './pages/AuditLogsPage';
+import UserFeed from './pages/UserFeed';
+import UserTeams from './pages/UserTeams';
+import UserGroups from './pages/UserGroups';
+import UserCalendar from './pages/UserCalendar';
+import UserShop from './pages/UserShop';
+import UserOrders from './pages/UserOrders';
+import UserTasks from './pages/UserTasks';
+import UserTraining from './pages/UserTraining';
+import UserProfile from './pages/UserProfile';
+import UserCompliance from './pages/UserCompliance';
+import UserNotifications from './pages/UserNotifications';
+import UserBookings from './pages/UserBookings';
+import UserSponsors from './pages/UserSponsors';
+import UserReports from './pages/UserReports';
+import ClubInfo from './pages/ClubInfo';
 
 const TERMS_OF_SERVICE = `OURSIDEHQ TERMS OF SERVICE
 Effective Date
@@ -660,22 +675,7 @@ function PolicyPage({ title, heading, body }) {
   );
 }
 
-// Standalone User Portal Pages
-import UserFeed from './pages/UserFeed';
-import UserTeams from './pages/UserTeams';
-import UserGroups from './pages/UserGroups';
-import UserCalendar from './pages/UserCalendar';
-import UserShop from './pages/UserShop';
-import UserOrders from './pages/UserOrders';
-import UserTasks from './pages/UserTasks';
-import UserTraining from './pages/UserTraining';
-import UserProfile from './pages/UserProfile';
-import UserCompliance from './pages/UserCompliance';
-import UserNotifications from './pages/UserNotifications';
-import UserBookings from './pages/UserBookings';
-import UserSponsors from './pages/UserSponsors';
-import UserReports from './pages/UserReports';
-import ClubInfo from './pages/ClubInfo';
+// Standalone User Portal Routes (imported at top of file)
 function ProtectedRoutes() {
   const { isAuthenticated, loading, portalMode } = useAuth();
   if (loading) {

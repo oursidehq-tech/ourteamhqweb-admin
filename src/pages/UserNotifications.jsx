@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { collection, doc, getDocs, orderBy, query, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, orderBy, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import { useAuth } from '../context/AuthContext';
@@ -25,7 +25,7 @@ import {
  * Groups updates into Today / Yesterday / Earlier with category filters and direct action links.
  */
 export default function UserNotifications() {
-  const { selectedClubId, selectedClub } = useClub();
+  const { selectedClubId, selectedClub, loading: clubLoading } = useClub();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -113,9 +113,19 @@ export default function UserNotifications() {
       try {
         snap = await getDocs(query(col, orderBy('createdAt', 'desc')));
       } catch {
-        snap = await getDocs(col);
+        if (user?.uid) {
+          snap = await getDocs(query(col, where('recipientId', 'in', [user.uid, 'all'])));
+        } else {
+          snap = { docs: [] };
+        }
       }
-      const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const loaded = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => {
+          const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
+          const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
+          return (tb || 0) - (ta || 0);
+        });
       setNotifications(loaded);
     } catch (err) {
       console.error('Error fetching notifications:', err);
@@ -124,20 +134,11 @@ export default function UserNotifications() {
     }
   };
 
-  useEffect(() => { fetchNotifications(); }, [selectedClubId]);
+  useEffect(() => { fetchNotifications(); }, [selectedClubId, user?.uid]);
 
-  // Merge real + mock notifications
+  // Real live notifications only (no seeded demo items)
   const allItems = useMemo(() => {
-    const list = [...notifications];
-    
-    // Add sample items if they don't collide
-    sampleNotifications.forEach(s => {
-      if (!list.some(item => item.id === s.id)) {
-        list.push(s);
-      }
-    });
-
-    return list.map(item => {
+    return notifications.map(item => {
       const isExplicitlyUnread = unreadIds.includes(item.id);
       const isExplicitlyRead = readIds.includes(item.id);
       const isUnread = isExplicitlyUnread
@@ -325,6 +326,18 @@ export default function UserNotifications() {
       </div>
     );
   };
+
+  if (clubLoading) {
+    return (
+      <div style={{ maxWidth: '980px', margin: '48px auto', padding: '24px', textAlign: 'center' }}>
+        <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '40px 24px' }}>
+          <RefreshCw size={30} className="animate-spin" style={{ color: '#0D9488', marginBottom: '12px' }} />
+          <h3 style={{ margin: '0 0 6px', color: '#111827' }}>Loading notifications…</h3>
+          <p style={{ margin: 0, fontSize: '13px', color: '#6B7280' }}>Fetching your club and duty updates.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: '980px', margin: '0 auto', padding: '24px 20px', fontFamily: 'Arial, sans-serif' }}>
