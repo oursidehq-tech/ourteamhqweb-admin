@@ -271,7 +271,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
         type: 'Training',
         dateStr: s.scheduledAt?.slice(0, 10) || '',
         dateTime: s.scheduledAt ? `${s.scheduledAt.slice(0, 10)}${s.scheduledAt.includes('T') ? ', ' + s.scheduledAt.split('T')[1].slice(0, 5) : ''}` : 'Needs date',
-        venue: s.location || 'Main Oval',
+        venue: cleanText(s.location || 'Main Oval'),
         visibility: isCancelled ? 'Cancelled' : 'Published',
         status: s.status || 'scheduled',
         cancellationReason: s.cancellationReason || '',
@@ -291,7 +291,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
         type: isMatch ? 'Match' : 'Event',
         dateStr: e.date || '',
         dateTime: e.date ? `${e.date}${e.startTime ? ', start ' + e.startTime : ''}` : 'Needs date',
-        venue: e.location || 'Main Oval',
+        venue: cleanText(e.location || 'Main Oval'),
         visibility: isCancelled ? 'Cancelled' : e.status === 'draft' ? 'Draft' : 'Published',
         status: e.status || 'scheduled',
         cancellationReason: e.cancellationReason || '',
@@ -373,7 +373,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
 
     records.forEach(r => {
       const calc = complianceService.calculateStatus(r, r);
-      const rawTitle = r.formTitle || r.title || r.type || r.category || r.checkType || 'WWCC';
+      const rawTitle = r.document || r.requirement || r.requirementName || r.formTitle || r.title || r.type || r.category || r.checkType || 'WWCC';
       const short = shortComplianceName(rawTitle);
       if (!seen.has(short.toLowerCase())) {
         seen.add(short.toLowerCase());
@@ -1438,7 +1438,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                     )}
                   </td>
                   <td style={{ padding: '12px 14px', fontSize: '12px', color: '#64748B' }}>
-                    {act.venue}
+                    {cleanText(act.venue)}
                   </td>
                   <td style={{ padding: '12px 14px' }}>
                     {act.status === 'cancelled' ? (
@@ -1595,7 +1595,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                           {d.time || d.timeSlot || '—'}
                         </td>
                         <td style={{ padding: '12px 14px', fontSize: '12px', color: '#64748B' }}>
-                          {d.location || '—'}
+                          {cleanText(d.location || '—')}
                         </td>
                         <td style={{ padding: '12px 14px', fontSize: '12px', color: '#0F172A' }}>
                           {d.assignedToName || d.assignedName || (isAssigned ? (d.assignedMemberName || 'Assigned member') : 'Unassigned')}

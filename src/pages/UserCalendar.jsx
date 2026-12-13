@@ -27,32 +27,47 @@ export default function UserCalendar() {
   const [loading, setLoading] = useState(true);
   const [selectedEventDetails, setSelectedEventDetails] = useState(null);
 
-  // Main Subtabs matching Image 9 & 10: 'calendar' | 'tasks'
-  const [mainTab, setMainTab] = useState('tasks');
+  // Main Subtabs: 'calendar' | 'tasks'
+  const [mainTab, setMainTab] = useState('calendar');
   const [viewEventModal, setViewEventModal] = useState(false);
-  const [eventTasksList, setEventTasksList] = useState([
-    {
-      id: 'evt-task-1',
-      title: 'Prepare player packs',
-      source: 'Assigned via U17 Nev Blair team',
-      status: 'not_started',
-      completedBy: null
-    },
-    {
-      id: 'evt-task-2',
-      title: 'Organise volunteers',
-      source: 'Assigned via U13 Managers group',
-      status: 'in_progress',
-      completedBy: null
-    },
-    {
-      id: 'evt-task-3',
-      title: 'Book venue',
-      source: 'Assigned via Committee group',
-      status: 'complete',
-      completedBy: 'Coordinator'
+
+  const myEventTasks = useMemo(() => {
+    const myUid = user?.uid;
+    const myName = String(profile?.displayName || user?.displayName || '').trim().toLowerCase();
+    return (tasks || [])
+      .filter(t => {
+        if (t.isDeleted === true) return false;
+        const isUidMatch = myUid && (t.assigneeId === myUid || t.assignedUserId === myUid || (Array.isArray(t.assignedUserIds) && t.assignedUserIds.includes(myUid)));
+        const isNameMatch = Boolean(myName && String(t.assigneeName || t.assignedUserName || '').trim().toLowerCase().includes(myName));
+        return isUidMatch || isNameMatch || t.openToAll === true;
+      })
+      .map(t => ({
+        id: t.id,
+        title: t.title || 'Untitled Task',
+        source: t.source || (t.eventTitle ? `Assigned via ${t.eventTitle}` : (t.assignedGroupName ? `Assigned via ${t.assignedGroupName}` : 'Assigned club duty')),
+        status: String(t.status || '').toLowerCase() === 'completed' || String(t.status || '').toLowerCase() === 'complete'
+          ? 'complete'
+          : String(t.status || '').toLowerCase() === 'in_progress'
+            ? 'in_progress'
+            : 'not_started',
+        completedBy: t.completedBy || null,
+        raw: t,
+      }));
+  }, [tasks, user, profile]);
+
+  const handleMarkTaskComplete = async (taskItem) => {
+    if (!selectedClubId || !taskItem?.id) return;
+    try {
+      const completedByName = profile?.displayName || user?.displayName || 'Member';
+      await updateDoc(doc(db, 'clubs', selectedClubId, 'tasks', taskItem.id), {
+        status: 'completed',
+        completedBy: completedByName,
+      });
+      setTasks(prev => prev.map(t => t.id === taskItem.id ? { ...t, status: 'completed', completedBy: completedByName } : t));
+    } catch (err) {
+      console.error('Failed to mark task complete:', err);
     }
-  ]);
+  };
 
   const fetchCalendarData = async () => {
     if (!selectedClubId) {
@@ -490,69 +505,37 @@ export default function UserCalendar() {
         </div>
       </div>
 
-      {/* ─── TAB 1: MY TASKS (CONCEPT IMAGE 9 & 10) ─────────────────────────── */}
+      {/* ─── TAB 1: MY TASKS ───────────────────────────────────────────────── */}
       {mainTab === 'tasks' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          
-          {/* Top Notification Pill (Image 9 & 10) */}
-          <div style={{
-            background: '#EFF6FF',
-            border: '1px solid #BFDBFE',
-            borderRadius: '10px',
-            padding: '12px 18px',
-            fontSize: '13px',
-            color: '#1E40AF',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px'
-          }}>
-            <Info size={16} color="#2563EB" />
-            <span>New event task assigned: <strong>Prepare player packs</strong> [Example]</span>
-          </div>
-
           {/* Section Heading */}
-          <div style={{ marginTop: '4px' }}>
-            <h2 style={{ fontSize: '18px', fontWeight: 800, margin: '0 0 4px 0', color: '#0F172A' }}>
-              My Event Tasks
-            </h2>
-            <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
-              Tasks assigned to you directly or through your team or group
-            </p>
-          </div>
-
-          {/* Event progress banner */}
-          <div style={{
-            background: '#FFFFFF',
-            border: '1px solid #E2E8F0',
-            borderRadius: '12px',
-            padding: '12px 18px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.02)'
-          }}>
-            <div style={{ fontSize: '13px', color: '#0F172A' }}>
-              Event: <strong>2027 Season Registration</strong> • <span style={{ color: '#0D9488', fontWeight: 600 }}>{eventTasksList.filter(t => t.status === 'complete').length} of 5 tasks complete</span>
+          <div style={{ marginTop: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h2 style={{ fontSize: '18px', fontWeight: 800, margin: '0 0 4px 0', color: '#0F172A' }}>
+                My Event Tasks ({myEventTasks.length})
+              </h2>
+              <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
+                Live tasks assigned to you directly or through your team or group
+              </p>
             </div>
-            <button
-              onClick={() => setViewEventModal(true)}
-              style={{
-                background: 'none',
-                border: 'none',
-                padding: 0,
-                color: '#0284C7',
-                fontSize: '13px',
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              View event
-            </button>
+            {myEventTasks.length > 0 && (
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#0D9488', background: '#F0FDFA', border: '1px solid #CCFBF1', padding: '5px 12px', borderRadius: '999px' }}>
+                {myEventTasks.filter(t => t.status === 'complete').length} of {myEventTasks.length} complete
+              </span>
+            )}
           </div>
 
           {/* Task Cards List */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {eventTasksList.map(task => {
+            {myEventTasks.length === 0 ? (
+              <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '14px', padding: '40px 20px', textAlign: 'center' }}>
+                <CheckCircle2 size={32} color="#10B981" style={{ marginBottom: '10px', opacity: 0.8 }} />
+                <h3 style={{ margin: '0 0 6px', fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>No tasks assigned</h3>
+                <p style={{ margin: 0, fontSize: '13px', color: '#64748B' }}>
+                  You have no pending event checklist tasks or club duties right now.
+                </p>
+              </div>
+            ) : myEventTasks.map(task => {
               const isComplete = task.status === 'complete';
               const isInProgress = task.status === 'in_progress';
               return (
@@ -601,17 +584,15 @@ export default function UserCalendar() {
                       </span>
                     ) : (
                       <button
-                        onClick={() => {
-                          setEventTasksList(prev => prev.map(t => t.id === task.id ? { ...t, status: 'complete', completedBy: profile?.displayName || 'Member' } : t));
-                        }}
+                        onClick={() => handleMarkTaskComplete(task)}
                         style={{
-                          background: '#FFFFFF',
-                          border: '1px solid #CBD5E1',
+                          background: '#10B981',
+                          border: '1px solid #059669',
                           borderRadius: '8px',
                           padding: '6px 14px',
                           fontSize: '12px',
-                          fontWeight: 600,
-                          color: '#0F172A',
+                          fontWeight: 700,
+                          color: '#FFFFFF',
                           cursor: 'pointer'
                         }}
                       >
@@ -1177,17 +1158,15 @@ export default function UserCalendar() {
             Event Checklist Tasks
           </h3>
           <div style={{ border: '1px solid #E2E8F0', borderRadius: '10px', overflow: 'hidden', marginBottom: '18px' }}>
-            {[
-              { task: 'Book venue', owner: 'Committee', status: 'Complete', by: 'Coordinator' },
-              { task: 'Set up online registration', owner: 'Admin', status: 'In progress' },
-              { task: 'Organise volunteers', owner: 'U13 Managers group', status: 'In progress' },
-              { task: 'Prepare player packs', owner: 'U17 Nev Blair team', status: eventTasksList.find(t => t.id === 'evt-task-1')?.status === 'complete' ? 'Complete' : 'Not started' },
-              { task: 'Confirm first aid cover', owner: 'Club First Aid Officer', status: 'Not started' },
-            ].map((t, idx) => (
-              <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderBottom: idx < 4 ? '1px solid #F1F5F9' : 'none', fontSize: '12px' }}>
+            {myEventTasks.length === 0 ? (
+              <div style={{ padding: '16px', textAlign: 'center', fontSize: '12px', color: '#64748B' }}>
+                No event checklist tasks assigned.
+              </div>
+            ) : myEventTasks.map((t, idx) => (
+              <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderBottom: idx < myEventTasks.length - 1 ? '1px solid #F1F5F9' : 'none', fontSize: '12px' }}>
                 <div>
-                  <strong style={{ color: '#0F172A' }}>{t.task}</strong>
-                  <div style={{ color: '#64748B', fontSize: '11px' }}>{t.owner}</div>
+                  <strong style={{ color: '#0F172A' }}>{t.title}</strong>
+                  <div style={{ color: '#64748B', fontSize: '11px' }}>{t.source}</div>
                 </div>
                 <div>
                   <span style={{
@@ -1195,10 +1174,10 @@ export default function UserCalendar() {
                     fontWeight: 700,
                     padding: '2px 8px',
                     borderRadius: '4px',
-                    background: t.status === 'Complete' ? '#DCFCE7' : t.status === 'In progress' ? '#FEF3C7' : '#F1F5F9',
-                    color: t.status === 'Complete' ? '#166534' : t.status === 'In progress' ? '#B45309' : '#64748B'
+                    background: t.status === 'complete' ? '#DCFCE7' : t.status === 'in_progress' ? '#FEF3C7' : '#F1F5F9',
+                    color: t.status === 'complete' ? '#166534' : t.status === 'in_progress' ? '#B45309' : '#64748B'
                   }}>
-                    {t.status}
+                    {t.status === 'complete' ? 'Complete' : t.status === 'in_progress' ? 'In progress' : 'Not started'}
                   </span>
                 </div>
               </div>

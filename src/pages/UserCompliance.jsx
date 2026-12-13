@@ -47,15 +47,15 @@ export default function UserCompliance() {
     if (!selectedClubId) { setLoading(false); return; }
     setLoading(true);
     try {
-      const [f, subs, tSnap, gSnap, mSnap] = await Promise.all([
+      const [f, allCompliance, tSnap, gSnap, mSnap] = await Promise.all([
         complianceService.getComplianceForms(selectedClubId),
-        complianceService.getUserSubmissions(selectedClubId, user?.uid),
+        complianceService.getStaffCompliance(selectedClubId),
         getDocs(collection(db, 'clubs', selectedClubId, 'teams')),
         getDocs(collection(db, 'clubs', selectedClubId, 'groups')),
         getDocs(collection(db, 'clubs', selectedClubId, 'members')),
       ]);
       setForms(f);
-      setSubmissions(subs);
+      setSubmissions(allCompliance || []);
       setTeams(tSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       setGroups(gSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       setMembers(mSnap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -139,13 +139,53 @@ export default function UserCompliance() {
     return DEFAULT_VOLUNTEER_CHECKLIST;
   }, [forms, myRoles]);
 
-  // Compute status for each requirement
+  // Normalize compliance requirement labels for reliable matching across Admin & User records
+  const normalizeReqKey = (val) => {
+    const s = String(val || '').trim().toLowerCase();
+    if (!s) return '';
+    if (s.includes('wwcc') || s.includes('working with children') || s.includes('blue card')) return 'wwcc';
+    if (s.includes('cpr')) return 'cpr';
+    if (s.includes('first aid')) return 'firstaid';
+    if (s.includes('volunteer') || s.includes('code of conduct')) return 'volunteer';
+    return s.replace(/[^a-z0-9]/g, '');
+  };
+
+  // Compute status for each requirement using the exact same compliance records as Admin
   const computedRequirements = useMemo(() => {
-    return requirementsList.map(req => {
-      const sub = submissions.find(s => 
-        (s.document === req.name || s.requirementName === req.name || s.name === req.name) &&
-        (viewingTarget === 'me' ? (s.uid === user?.uid || s.memberId === clubMemberRecord?.id) : s.memberId === viewingTarget)
-      );
+    const subjectIds = new Set(
+      viewingTarget === 'me'
+        ? [user?.uid, clubMemberRecord?.id, clubMemberRecord?.uid, clubMemberRecord?.userId].filter(Boolean)
+        : [viewingTarget].filter(Boolean)
+    );
+    const subjectEmail = viewingTarget === 'me'
+      ? String(user?.email || clubMemberRecord?.email || '').trim().toLowerCase()
+      : String(childrenList.find(c => c.id === viewingTarget)?.email || '').trim().toLowerCase();
+    const subjectNames = new Set(
+      (viewingTarget === 'me'
+        ? [profile?.displayName, user?.displayName, clubMemberRecord?.displayName, clubMemberRecord?.name, clubMemberRecord?.fullName]
+        : [activeSubject?.name]
+      ).filter(Boolean).map(n => String(n).trim().toLowerCase())
+    );
+
+    const subjectSubs = submissions.filter(s => {
+      const recIds = [s.uid, s.userId, s.memberId].filter(Boolean);
+      if (recIds.some(id => subjectIds.has(id))) return true;
+      const recEmail = String(s.email || s.userEmail || '').trim().toLowerCase();
+      if (subjectEmail && recEmail && recEmail === subjectEmail) return true;
+      const recName = String(s.name || s.memberName || s.userName || s.staffName || '').trim().toLowerCase();
+      return Boolean(recName && subjectNames.has(recName));
+    });
+
+    const usedSubIds = new Set();
+    const mapped = requirementsList.map(req => {
+      const reqKey = normalizeReqKey(req.name || req.fullName);
+      const sub = subjectSubs.find(s => {
+        const docLabel = s.document || s.requirement || s.requirementName || s.formTitle || s.title || s.type || '';
+        const docKey = normalizeReqKey(docLabel);
+        return (docKey && reqKey && docKey === reqKey) ||
+          String(docLabel).trim().toLowerCase() === String(req.name || '').trim().toLowerCase();
+      });
+      if (sub?.id) usedSubIds.add(sub.id);
 
       const status = complianceService.calculateStatus(sub, req);
       return {
@@ -156,7 +196,26 @@ export default function UserCompliance() {
         submittedAt: sub?.submittedAt || null
       };
     });
-  }, [requirementsList, submissions, viewingTarget, user, clubMemberRecord]);
+
+    // Include any extra club compliance records belonging to this person not covered by the default list
+    subjectSubs.forEach(sub => {
+      if (sub?.id && usedSubIds.has(sub.id)) return;
+      const docName = sub.document || sub.requirement || sub.requirementName || sub.formTitle || sub.title || 'Compliance Document';
+      mapped.push({
+        id: `extra-${sub.id}`,
+        name: docName,
+        fullName: docName,
+        type: sub.type || 'Certificate',
+        expiryRequired: Boolean(sub.expiryDate || sub.expiry),
+        submission: sub,
+        computedStatus: complianceService.calculateStatus(sub, sub),
+        expiryDate: sub?.expiryDate || sub?.expiry || null,
+        submittedAt: sub?.submittedAt || null
+      });
+    });
+
+    return mapped;
+  }, [requirementsList, submissions, viewingTarget, user, profile, clubMemberRecord, childrenList, activeSubject]);
 
   // Summary counts (Concept badges: Current, Pending, Expiring soon, Action required)
   const stats = useMemo(() => {

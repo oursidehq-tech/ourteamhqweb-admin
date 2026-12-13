@@ -190,8 +190,14 @@ export default function SettingsPage() {
           <div style={{ padding: 20 }}>
             <table style={{ width: '100%' }}>
               <tbody>
-                <tr><td style={{ fontWeight: 600, paddingRight: 16 }}>Platform</td><td>OurTeamHQ Admin Dashboard</td></tr>
-                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.0.0</td></tr>
+                <tr><td style={{ fontWeight: 600, paddingRight: 16 }}>Platform</td><td>OurSideHQ Platform</td></tr>
+                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.2.0</td></tr>
+                <tr>
+                  <td style={{ fontWeight: 600, verticalAlign: 'top' }}>Release Notes</td>
+                  <td style={{ fontSize: 13, color: '#475569' }}>
+                    <strong>v1.2.0</strong> — Unified Admin &amp; User compliance sync, live notifications with compliance/fixture/duty alerts, removed Calendar demo tasks, real Match Center titles &amp; venues, instant club loading, and Team Staff compliance badges.
+                  </td>
+                </tr>
                 <tr><td style={{ fontWeight: 600 }}>Backend</td><td>Firebase (Firestore + Auth + Storage)</td></tr>
                 <tr><td style={{ fontWeight: 600 }}>Framework</td><td>React 18 + Vite</td></tr>
               </tbody>

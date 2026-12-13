@@ -77,6 +77,12 @@ export function ClubProvider({ children }) {
     };
 
     const discover = async () => {
+      // If user already has known club memberships, skip expensive cross-club probing
+      // so the workspace loads immediately instead of blocking for 10-20 seconds.
+      if (knownIds.size > 0) {
+        setDiscovering(false);
+        return;
+      }
       setDiscovering(true);
       const found = [];
 
@@ -259,7 +265,7 @@ export function ClubProvider({ children }) {
   const selectedClub = clubs.find(c => c.id === selectedClubId) || null;
   const activeMembership = effectiveMemberships.find(m => m.clubId === selectedClubId) || null;
 
-  const isClubContextLoading = loading || discovering || (clubs.length > 0 && !selectedClubId);
+  const isClubContextLoading = loading || (clubs.length === 0 && discovering) || (clubs.length > 0 && !selectedClubId);
 
   return (
     <ClubContext.Provider value={{

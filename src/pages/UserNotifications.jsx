@@ -4,6 +4,7 @@ import { collection, doc, getDocs, orderBy, query, updateDoc, where } from 'fire
 import { db } from '../config/firebase';
 import { useClub } from '../context/ClubContext';
 import { useAuth } from '../context/AuthContext';
+import { complianceService } from '../services/complianceService';
 import { 
   Bell, 
   RefreshCw, 
@@ -26,10 +27,11 @@ import {
  */
 export default function UserNotifications() {
   const { selectedClubId, selectedClub, loading: clubLoading } = useClub();
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
 
   const [notifications, setNotifications] = useState([]);
+  const [liveAlerts, setLiveAlerts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all'); // all, unread, compliance, teams, duties, orders
@@ -104,29 +106,175 @@ export default function UserNotifications() {
     }
   ], []);
 
+  const cleanDash = (s) => String(s || '').replace(/â€“/g, '–').replace(/â€”/g, '—').replace(/â€¢/g, '•');
+
   const fetchNotifications = async () => {
     if (!selectedClubId) { setLoading(false); return; }
     setLoading(true);
     try {
       const col = collection(db, 'clubs', selectedClubId, 'notifications');
-      let snap;
-      try {
-        snap = await getDocs(query(col, orderBy('createdAt', 'desc')));
-      } catch {
-        if (user?.uid) {
-          snap = await getDocs(query(col, where('recipientId', 'in', [user.uid, 'all'])));
-        } else {
-          snap = { docs: [] };
+      const fetchNotifSnap = async () => {
+        try {
+          return await getDocs(query(col, orderBy('createdAt', 'desc')));
+        } catch {
+          if (user?.uid) {
+            return await getDocs(query(col, where('recipientId', 'in', [user.uid, 'all'])));
+          }
+          return { docs: [] };
         }
-      }
+      };
+
+      const [snap, compList, eventsSnap, tasksSnap] = await Promise.all([
+        fetchNotifSnap(),
+        complianceService.getStaffCompliance(selectedClubId).catch(() => []),
+        getDocs(collection(db, 'clubs', selectedClubId, 'events')).catch(() => ({ docs: [] })),
+        getDocs(collection(db, 'clubs', selectedClubId, 'tasks')).catch(() => ({ docs: [] })),
+      ]);
+
       const loaded = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
+        .map(d => {
+          const data = d.data();
+          const titleLower = String(data.title || '').toLowerCase();
+          let inferredType = data.type || data.category || 'general';
+          if (inferredType === 'general') {
+            if (titleLower.includes('order')) inferredType = 'orders';
+            else if (titleLower.includes('compliance') || titleLower.includes('wwcc') || titleLower.includes('cpr') || titleLower.includes('first aid')) inferredType = 'compliance';
+            else if (titleLower.includes('match') || titleLower.includes('training') || titleLower.includes('fixture') || titleLower.includes('team')) inferredType = 'teams';
+            else if (titleLower.includes('task') || titleLower.includes('duty') || titleLower.includes('shift') || titleLower.includes('reminder')) inferredType = 'duties';
+          }
+          const inferredAction = data.actionText ? { actionText: data.actionText, actionUrl: data.actionUrl } : (
+            inferredType === 'orders' ? { actionText: 'View my orders', actionUrl: '/my-orders' } :
+            inferredType === 'compliance' ? { actionText: 'View compliance', actionUrl: '/user-compliance' } :
+            inferredType === 'teams' ? { actionText: 'View schedule', actionUrl: '/user-teams' } :
+            inferredType === 'duties' ? { actionText: 'View duties', actionUrl: '/user-tasks' } :
+            { actionText: 'Open club feed', actionUrl: '/dashboard' }
+          );
+          return {
+            id: d.id,
+            ...data,
+            type: inferredType,
+            message: cleanDash(data.message || data.body || data.description || data.details || `Update from ${selectedClub?.name || 'your club'}.`),
+            actionText: inferredAction.actionText,
+            actionUrl: inferredAction.actionUrl,
+          };
+        })
         .sort((a, b) => {
           const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
           const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
           return (tb || 0) - (ta || 0);
         });
       setNotifications(loaded);
+
+      // Build live club alerts from real Firestore compliance, upcoming fixtures, and assigned duties
+      const synthesized = [];
+      const myUid = user?.uid;
+      const myEmail = String(user?.email || '').trim().toLowerCase();
+      const myName = String(profile?.displayName || user?.displayName || '').trim().toLowerCase();
+
+      // 1. Live Compliance Alerts for current user
+      (compList || []).forEach(rec => {
+        const isMine = (myUid && (rec.uid === myUid || rec.userId === myUid || rec.memberId === myUid)) ||
+          (myEmail && String(rec.email || rec.userEmail || '').trim().toLowerCase() === myEmail) ||
+          (myName && String(rec.name || rec.memberName || rec.userName || '').trim().toLowerCase() === myName);
+        if (!isMine) return;
+        const calc = complianceService.calculateStatus(rec, rec);
+        const docName = rec.document || rec.requirement || rec.formTitle || rec.title || 'Compliance Certificate';
+        const expText = rec.expiryDate || rec.expiry ? ` (expires ${rec.expiryDate || rec.expiry})` : '';
+        if (calc === 'Expired' || calc === 'Rejected') {
+          synthesized.push({
+            id: `live-comp-${rec.id}`,
+            type: 'compliance',
+            subType: 'rejected',
+            title: `${docName} ${calc.toLowerCase()}`,
+            message: `Your ${docName} requires attention${expText}. Please upload an updated copy.`,
+            timeLabel: 'Action required',
+            groupKey: 'today',
+            actionText: 'Renew certificate',
+            actionUrl: '/user-compliance',
+            isUnreadDefault: true,
+          });
+        } else if (calc === 'Expiring soon') {
+          synthesized.push({
+            id: `live-comp-${rec.id}`,
+            type: 'compliance',
+            subType: 'expiring',
+            title: `${docName} expiring soon`,
+            message: `Your ${docName} is expiring soon${expText}. Submit a renewal when ready.`,
+            timeLabel: 'Renewal reminder',
+            groupKey: 'today',
+            actionText: 'Renew certificate',
+            actionUrl: '/user-compliance',
+            isUnreadDefault: true,
+          });
+        } else if (calc === 'Current') {
+          synthesized.push({
+            id: `live-comp-${rec.id}`,
+            type: 'compliance',
+            subType: 'approved',
+            title: `${docName} approved`,
+            message: `Your ${docName} is verified and current${expText}.`,
+            timeLabel: 'Verified',
+            groupKey: 'today',
+            actionText: 'View requirement',
+            actionUrl: '/user-compliance',
+            isUnreadDefault: false,
+          });
+        }
+      });
+
+      // 2. Live Upcoming Match / Fixture Alerts
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const upcomingFixtures = eventsSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(e => !e.isDeleted && ['match', 'game', 'fixture'].includes(String(e.type || e.category || '').toLowerCase()) && (e.date || '') >= todayIso)
+        .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+        .slice(0, 4);
+
+      upcomingFixtures.forEach(ev => {
+        const matchTitle = ev.title || (ev.teamName && ev.opponent ? `${ev.teamName} vs ${ev.opponent}` : 'Club Fixture');
+        const timePart = ev.startTime || ev.time ? ` • ${ev.startTime || ev.time}` : '';
+        const venuePart = ev.location || ev.venue ? ` at ${cleanDash(ev.location || ev.venue)}` : '';
+        synthesized.push({
+          id: `live-match-${ev.id}`,
+          type: 'teams',
+          subType: 'training_update',
+          title: `Upcoming fixture: ${cleanDash(matchTitle)}`,
+          message: `Scheduled for ${ev.date}${timePart}${venuePart}.`,
+          timeLabel: ev.date,
+          groupKey: 'today',
+          actionText: 'View match',
+          actionUrl: '/user-teams',
+          isUnreadDefault: true,
+        });
+      });
+
+      // 3. Live Pending Duty / Task Alerts
+      const pendingTasks = tasksSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(t => String(t.status || '').toLowerCase() !== 'completed' && (
+          t.assigneeId === myUid ||
+          t.assignedUserId === myUid ||
+          (myName && String(t.assigneeName || '').trim().toLowerCase() === myName) ||
+          t.openToAll === true
+        ))
+        .slice(0, 4);
+
+      pendingTasks.forEach(t => {
+        synthesized.push({
+          id: `live-task-${t.id}`,
+          type: 'duties',
+          subType: 'duty_assigned',
+          title: `Task assigned: ${t.title}`,
+          message: t.description || t.source || 'View details in Duties & Shifts.',
+          timeLabel: t.dueDate || t.startDate || 'Assigned',
+          groupKey: 'today',
+          actionText: 'View my duty',
+          actionUrl: '/user-tasks',
+          isUnreadDefault: true,
+        });
+      });
+
+      setLiveAlerts(synthesized);
     } catch (err) {
       console.error('Error fetching notifications:', err);
     } finally {
@@ -134,11 +282,12 @@ export default function UserNotifications() {
     }
   };
 
-  useEffect(() => { fetchNotifications(); }, [selectedClubId, user?.uid]);
+  useEffect(() => { fetchNotifications(); }, [selectedClubId, user?.uid, profile?.displayName]);
 
-  // Real live notifications only (no seeded demo items)
+  // Combine Firestore notifications + live club alerts (zero seeded demo items)
   const allItems = useMemo(() => {
-    return notifications.map(item => {
+    const combined = [...notifications, ...liveAlerts];
+    return combined.map(item => {
       const isExplicitlyUnread = unreadIds.includes(item.id);
       const isExplicitlyRead = readIds.includes(item.id);
       const isUnread = isExplicitlyUnread
@@ -151,7 +300,7 @@ export default function UserNotifications() {
         isUnread
       };
     });
-  }, [notifications, sampleNotifications, readIds, unreadIds]);
+  }, [notifications, liveAlerts, readIds, unreadIds]);
 
   const filtered = useMemo(() => {
     return allItems.filter(n => {
@@ -190,7 +339,7 @@ export default function UserNotifications() {
       : Array.from(new Set([...unreadIds, id]));
     persistReadState(nextRead, nextUnread);
 
-    if (selectedClubId && !String(id).startsWith('sample-')) {
+    if (selectedClubId && !String(id).startsWith('sample-') && !String(id).startsWith('live-')) {
       try {
         await updateDoc(doc(db, 'clubs', selectedClubId, 'notifications', id), {
           read: markAsRead,
@@ -221,7 +370,7 @@ export default function UserNotifications() {
     persistReadState(nextRead, nextUnread);
 
     if (selectedClubId) {
-      const realIds = targetIds.filter(id => !String(id).startsWith('sample-'));
+      const realIds = targetIds.filter(id => !String(id).startsWith('sample-') && !String(id).startsWith('live-'));
       await Promise.all(realIds.map(id =>
         updateDoc(doc(db, 'clubs', selectedClubId, 'notifications', id), { read: true, status: 'read' }).catch(() => {})
       ));

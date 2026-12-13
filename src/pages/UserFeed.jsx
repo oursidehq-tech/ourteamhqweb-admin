@@ -491,7 +491,13 @@ export default function UserFeed() {
                   </div>
                   
                   <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text)', margin: '4px 0' }}>
-                    {match.teamName || 'Our Team'} vs {match.opponent || 'Opponent'}
+                    {String(
+                      match.title ||
+                      (match.teamName && match.opponent ? `${match.teamName} vs ${match.opponent}` : '') ||
+                      match.teamName ||
+                      match.assignedGroupName ||
+                      'Club Fixture'
+                    ).replace(/â€“/g, '–').replace(/â€”/g, '—').replace(/â€¢/g, '•')}
                   </div>
 
                   {match.status === 'Completed' ? (
@@ -501,7 +507,10 @@ export default function UserFeed() {
                   ) : (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: 'var(--text-secondary)', marginTop: '4px' }}>
                       <MapPin size={10} />
-                      <span>{match.location || 'Venue TBA'} • {match.startTime || 'TBA'}</span>
+                      <span>
+                        {String(match.location || match.venue || 'Venue TBA').replace(/â€“/g, '–').replace(/â€”/g, '—').replace(/â€¢/g, '•')}
+                        {(match.startTime || match.time) ? ` • ${match.startTime || match.time}` : ''}
+                      </span>
                     </div>
                   )}
                 </div>

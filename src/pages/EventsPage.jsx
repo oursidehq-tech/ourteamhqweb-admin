@@ -89,15 +89,14 @@ export default function EventsPage() {
     if (!selectedClubId) return;
     setLoading(true);
     try {
-      const snap = await getDocs(query(col(), orderBy('date', 'desc')));
-      setEvents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    } catch {
-      try {
-        const snap = await getDocs(col());
-        setEvents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      } catch (e) {
-        console.error(e);
-      }
+      const snap = await getDocs(col());
+      const activeEvents = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .filter(e => e.isDeleted !== true)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      setEvents(activeEvents);
+    } catch (e) {
+      console.error(e);
     } finally {
       setLoading(false);
     }

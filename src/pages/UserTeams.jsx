@@ -260,8 +260,14 @@ export default function UserTeams() {
   const getStaffComplianceIndicator = (staffItem) => {
     if (!staffItem || !staffItem.name || staffItem.name === 'To be assigned') return null;
     const uid = staffItem.id;
-    if (!uid) return 'green'; // Default compliant if assigned by name
-    const records = complianceRecords.filter(c => c.uid === uid || c.memberId === uid || c.userId === uid);
+    const emailLower = String(staffItem.email || '').trim().toLowerCase();
+    const nameLower = String(staffItem.name || '').trim().toLowerCase();
+    const records = complianceRecords.filter(c => {
+      if (uid && (c.uid === uid || c.memberId === uid || c.userId === uid)) return true;
+      if (emailLower && String(c.email || c.userEmail || '').trim().toLowerCase() === emailLower) return true;
+      const recName = String(c.name || c.memberName || c.userName || c.staffName || '').trim().toLowerCase();
+      return Boolean(nameLower && recName === nameLower);
+    });
     if (records.length === 0) return 'amber'; // Pending verification
 
     const statuses = records.map(r => complianceService.calculateStatus(r, r));

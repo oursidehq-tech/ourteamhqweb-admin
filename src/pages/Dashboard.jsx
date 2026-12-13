@@ -119,8 +119,11 @@ export default function Dashboard() {
         setStats((curr) => ({ ...curr, posts: snap.size }));
       }),
       onSnapshot(collection(db, 'clubs', selectedClubId, 'events'), (snap) => {
-        setRawEvents(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setStats((curr) => ({ ...curr, events: snap.size }));
+        const activeEvents = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((e) => e.isDeleted !== true);
+        setRawEvents(activeEvents);
+        setStats((curr) => ({ ...curr, events: activeEvents.length }));
       }),
       onSnapshot(collection(db, 'clubs', selectedClubId, 'products'), (snap) => {
         setStats((curr) => ({ ...curr, products: snap.size }));
