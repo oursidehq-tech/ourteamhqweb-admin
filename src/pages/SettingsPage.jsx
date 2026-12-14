@@ -138,27 +138,27 @@ export default function SettingsPage() {
                 <tr style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '8px 12px' }}><span className="badge badge-info">Coach</span></td>
                   <td style={{ padding: '8px 12px' }}>Team-level leader</td>
-                  <td style={{ padding: '8px 12px' }}>Manage their teams, create events, take attendance. Mobile app only.</td>
+                  <td style={{ padding: '8px 12px' }}>Manage their teams, create events, take attendance. Web User Space &amp; mobile app.</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '8px 12px' }}><span className="badge badge-info">Manager</span></td>
                   <td style={{ padding: '8px 12px' }}>Team logistics</td>
-                  <td style={{ padding: '8px 12px' }}>Manage schedules, rosters, communicate. Mobile app only.</td>
+                  <td style={{ padding: '8px 12px' }}>Manage schedules, rosters, communicate. Web User Space &amp; mobile app.</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '8px 12px' }}><span className="badge badge-default">Player</span></td>
                   <td style={{ padding: '8px 12px' }}>Active member</td>
-                  <td style={{ padding: '8px 12px' }}>View schedule, RSVP, shop, view team info. Mobile app only.</td>
+                  <td style={{ padding: '8px 12px' }}>View schedule, RSVP, shop, view team info. Web User Space &amp; mobile app.</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '8px 12px' }}><span className="badge badge-default">Parent</span></td>
                   <td style={{ padding: '8px 12px' }}>Guardian of player</td>
-                  <td style={{ padding: '8px 12px' }}>View child's schedule, communicate with coaches. Mobile app only.</td>
+                  <td style={{ padding: '8px 12px' }}>View child's schedule, communicate with coaches. Web User Space &amp; mobile app.</td>
                 </tr>
                 <tr>
                   <td style={{ padding: '8px 12px' }}><span className="badge badge-success">Volunteer</span></td>
                   <td style={{ padding: '8px 12px' }}>Event/duty helper</td>
-                  <td style={{ padding: '8px 12px' }}>View assigned tasks, sign up for shifts. Mobile app only.</td>
+                  <td style={{ padding: '8px 12px' }}>View assigned tasks, sign up for shifts. Web User Space &amp; mobile app.</td>
                 </tr>
               </tbody>
             </table>
@@ -191,11 +191,11 @@ export default function SettingsPage() {
             <table style={{ width: '100%' }}>
               <tbody>
                 <tr><td style={{ fontWeight: 600, paddingRight: 16 }}>Platform</td><td>OurSideHQ Platform</td></tr>
-                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.2.0</td></tr>
+                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.3.0</td></tr>
                 <tr>
                   <td style={{ fontWeight: 600, verticalAlign: 'top' }}>Release Notes</td>
                   <td style={{ fontSize: 13, color: '#475569' }}>
-                    <strong>v1.2.0</strong> — Unified Admin &amp; User compliance sync, live notifications with compliance/fixture/duty alerts, removed Calendar demo tasks, real Match Center titles &amp; venues, instant club loading, and Team Staff compliance badges.
+                    <strong>v1.3.0</strong> — Added Individuals target picker (searchable by name, role &amp; team) to Compliance Forms, live Compliance expiry check timestamp &amp; manual trigger, fixed User Space venue dash encoding, eliminated Landing Page sign-in flash on load, and updated Settings Role Hierarchy wording.
                   </td>
                 </tr>
                 <tr><td style={{ fontWeight: 600 }}>Backend</td><td>Firebase (Firestore + Auth + Storage)</td></tr>

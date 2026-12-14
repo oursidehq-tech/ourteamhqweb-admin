@@ -129,15 +129,37 @@ export default function UserCompliance() {
     };
   }, [viewingTarget, user, profile, clubMemberRecord, myRoles, myTeams, childrenList, teams]);
 
-  // Standard requirements list for active role
+  // Standard requirements list for active role / team / individual assignment
   const requirementsList = useMemo(() => {
-    // If club admin defined complianceForms matching role/team, extract requirements
-    const applicableForms = forms.filter(f => f.targetType === 'all' || (f.targetRoles || []).some(r => myRoles.includes(r)));
-    if (applicableForms.length > 0 && applicableForms[0].requirements?.length > 0) {
-      return applicableForms[0].requirements;
+    const myIds = new Set([user?.uid, clubMemberRecord?.id, clubMemberRecord?.uid].filter(Boolean));
+    const myTeamIds = new Set(myTeams.map(t => t.id));
+    const applicableForms = forms.filter(f => {
+      if (f.targetType === 'individuals') {
+        return (f.targetUserIds || []).some(id => myIds.has(id));
+      }
+      if (f.targetType === 'specific') {
+        const teamMatch = (f.targetTeamIds || []).some(id => myTeamIds.has(id));
+        const roleMatch = (f.targetRoles || []).some(r => myRoles.includes(r));
+        return teamMatch || roleMatch;
+      }
+      return f.targetType === 'all' || (f.targetRoles || []).some(r => myRoles.includes(r));
+    });
+    if (applicableForms.length > 0) {
+      const merged = [];
+      const seen = new Set();
+      applicableForms.forEach(f => {
+        (f.requirements || []).forEach(r => {
+          const key = String(r.name || '').trim().toLowerCase();
+          if (key && !seen.has(key)) {
+            seen.add(key);
+            merged.push(r);
+          }
+        });
+      });
+      if (merged.length > 0) return merged;
     }
     return DEFAULT_VOLUNTEER_CHECKLIST;
-  }, [forms, myRoles]);
+  }, [forms, myRoles, myTeams, user, clubMemberRecord]);
 
   // Normalize compliance requirement labels for reliable matching across Admin & User records
   const normalizeReqKey = (val) => {

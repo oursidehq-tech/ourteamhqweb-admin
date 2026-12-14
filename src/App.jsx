@@ -322,15 +322,45 @@ Website: oursidehq.com.au`;
 
 function LandingPage() {
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, loading } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activePreview, setActivePreview] = useState('overview');
 
   useEffect(() => {
-    if (isAuthenticated) {
-      navigate('/dashboard');
+    if (!loading && isAuthenticated) {
+      navigate('/dashboard', { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [loading, isAuthenticated, navigate]);
+
+  // Prevent flashing the public Sign In landing page while auth session is being restored
+  if (loading || isAuthenticated) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#F8FAFC',
+        color: '#0F172A',
+        fontFamily: 'Inter, sans-serif',
+        padding: '20px'
+      }}>
+        <div style={{
+          width: '40px',
+          height: '40px',
+          border: '3px solid #E2E8F0',
+          borderTopColor: '#0D9488',
+          borderRadius: '50%',
+          animation: 'spin 0.8s linear infinite',
+          marginBottom: '14px'
+        }} />
+        <p style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: '#475569' }}>
+          Loading OurSideHQ…
+        </p>
+      </div>
+    );
+  }
 
   const previewData = {
     overview: {

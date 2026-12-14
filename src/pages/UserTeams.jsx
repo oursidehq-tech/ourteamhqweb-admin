@@ -338,7 +338,7 @@ export default function UserTeams() {
       type: 'Training',
       date: s.scheduledAt?.slice(0, 10) || '',
       time: s.scheduledAt?.includes('T') ? s.scheduledAt.split('T')[1].slice(0, 5) : '18:00',
-      venue: s.location || 'Main Oval',
+      venue: cleanText(s.location || 'Main Oval'),
       visibility: 'Published',
       status: s.status || 'scheduled',
       cancellationReason: s.cancellationReason || '',
@@ -358,11 +358,11 @@ export default function UserTeams() {
       )
       .map(e => ({
         id: e.id,
-        title: e.title || 'Team Event',
+        title: cleanText(e.title || 'Team Event'),
         type: e.type === 'match' || e.category === 'match' ? 'Match' : 'Event',
         date: e.date || '',
         time: e.startTime || '',
-        venue: e.location || 'Club Ground',
+        venue: cleanText(e.location || 'Club Ground'),
         visibility: e.status === 'draft' ? 'Draft' : 'Published',
         status: e.status || 'scheduled',
         cancellationReason: e.cancellationReason || '',

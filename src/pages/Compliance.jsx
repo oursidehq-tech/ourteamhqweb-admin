@@ -51,9 +51,10 @@ const emptyFormState = {
   description: '',
   type: 'Certificate',
   expiryRequired: true,
-  targetType: 'all', // 'all' or 'specific'
+  targetType: 'all', // 'all', 'specific', or 'individuals'
   targetTeamIds: [],
   targetGroupIds: [],
+  targetUserIds: [],
   targetRoles: ['Coach', 'Manager', 'Volunteer'],
   requirements: [
     { name: 'Working With Children Check (WWCC)', type: 'Certificate', mandatory: true, expiryRequired: true, notes: 'Upload current card with photo' },
@@ -75,6 +76,9 @@ const Compliance = () => {
   const [complianceForms, setComplianceForms] = useState([]);
   const [teams, setTeams] = useState([]);
   const [groups, setGroups] = useState([]);
+  const [members, setMembers] = useState([]);
+  const [individualSearch, setIndividualSearch] = useState('');
+  const [lastCheckAt, setLastCheckAt] = useState(null);
   const [isUpdating, setIsUpdating] = useState(false);
   
   // Form Create / Edit Modal
@@ -134,12 +138,34 @@ const Compliance = () => {
   const loadClubEntities = async () => {
     if (!selectedClubId) return;
     try {
-      const [tSnap, gSnap] = await Promise.all([
+      const [tSnap, gSnap, mSnap] = await Promise.all([
         getDocs(collection(db, 'clubs', selectedClubId, 'teams')),
         getDocs(collection(db, 'clubs', selectedClubId, 'groups')),
+        getDocs(collection(db, 'clubs', selectedClubId, 'members')),
       ]);
-      setTeams(tSnap.docs.map(d => ({ id: d.id, name: d.data().name || d.id })));
+      const loadedTeams = tSnap.docs.map(d => ({ id: d.id, name: d.data().name || d.id, memberIds: d.data().memberIds || [] }));
+      setTeams(loadedTeams);
       setGroups(gSnap.docs.map(d => ({ id: d.id, name: d.data().groupName || d.data().name || d.id })));
+      setMembers(mSnap.docs.map(d => {
+        const data = d.data();
+        const name = data.displayName || data.name || data.fullName || [data.firstName, data.lastName].filter(Boolean).join(' ') || data.email || d.id;
+        const rolesArr = Array.isArray(data.roles) && data.roles.length > 0 ? data.roles : (data.role ? [data.role] : ['Member']);
+        const memberTeamIds = new Set(Array.isArray(data.teamIds) ? data.teamIds : (data.teamId ? [data.teamId] : []));
+        loadedTeams.forEach(t => {
+          if (Array.isArray(t.memberIds) && (t.memberIds.includes(d.id) || (data.uid && t.memberIds.includes(data.uid)))) {
+            memberTeamIds.add(t.id);
+          }
+        });
+        const teamNames = loadedTeams.filter(t => memberTeamIds.has(t.id)).map(t => t.name);
+        return {
+          id: d.id,
+          uid: data.uid || data.userId || d.id,
+          name,
+          email: data.email || '',
+          roleLabel: rolesArr.join(', '),
+          teamLabel: teamNames.length > 0 ? teamNames.join(', ') : 'No team',
+        };
+      }));
     } catch (err) {
       console.warn('Error loading club entities:', err);
     }
@@ -156,6 +182,7 @@ const Compliance = () => {
       setComplianceData(data || []);
       const forms = await complianceService.getComplianceForms(selectedClubId);
       setComplianceForms(forms || []);
+      setLastCheckAt(new Date());
     } catch (error) {
       console.error('Error loading compliance:', error);
     } finally {
@@ -275,9 +302,10 @@ const Compliance = () => {
       description: form.description || '',
       type: form.type || 'Certificate',
       expiryRequired: form.expiryRequired !== undefined ? form.expiryRequired : true,
-      targetType: form.targetType || (form.targetTeamIds?.length || form.targetGroupIds?.length ? 'specific' : 'all'),
+      targetType: form.targetType || (form.targetUserIds?.length ? 'individuals' : form.targetTeamIds?.length || form.targetGroupIds?.length ? 'specific' : 'all'),
       targetTeamIds: form.targetTeamIds || [],
       targetGroupIds: form.targetGroupIds || [],
+      targetUserIds: form.targetUserIds || [],
       targetRoles: form.targetRoles || ['Coach', 'Manager', 'Volunteer'],
       requirements: existingRequirements
     });
@@ -325,6 +353,7 @@ const Compliance = () => {
         targetType: formState.targetType,
         targetTeamIds: formState.targetType === 'specific' ? formState.targetTeamIds : [],
         targetGroupIds: formState.targetType === 'specific' ? formState.targetGroupIds : [],
+        targetUserIds: formState.targetType === 'individuals' ? (formState.targetUserIds || []) : [],
         targetRoles: formState.targetRoles || [],
         requirements: formState.requirements,
       };
@@ -385,6 +414,19 @@ const Compliance = () => {
 
   // Helper to format linked targets
   const renderLinkedSummary = (row) => {
+    if (row.targetType === 'individuals' && (row.targetUserIds || []).length > 0) {
+      const names = (row.targetUserIds || []).map(id => members.find(m => m.id === id || m.uid === id)?.name || 'Member');
+      return (
+        <div className="flex gap-xs" style={{ flexWrap: 'wrap', maxWidth: '240px' }}>
+          {names.slice(0, 2).map((name, i) => (
+            <span key={i} className="badge badge-warning" style={{ fontSize: '10px', padding: '2px 6px' }}>{name}</span>
+          ))}
+          {names.length > 2 && (
+            <span className="badge badge-default" style={{ fontSize: '10px', padding: '2px 6px' }}>+{names.length - 2} more</span>
+          )}
+        </div>
+      );
+    }
     if (row.targetType === 'all' || (!row.targetTeamIds?.length && !row.targetGroupIds?.length)) {
       return <span className="badge badge-success" style={{ fontSize: '11px' }}>Entire Club</span>;
     }
@@ -749,7 +791,7 @@ const Compliance = () => {
                           {row.document || row.requirement}
                         </td>
                         <td style={{ padding: '14px 18px', color: '#4B5563' }}>
-                          {row.submitted || safeFormatDate(row.submittedAt, '7 Nov 2026')}
+                          {row.submitted || safeFormatDate(row.submittedAt, '—')}
                         </td>
                         <td style={{ padding: '14px 18px', color: '#4B5563' }}>
                           {row.expiry || '30 Jun 2027'}
@@ -925,8 +967,20 @@ const Compliance = () => {
         <a href="#audit-history" style={{ color: '#0D9488', textDecoration: 'none', fontWeight: 500 }}>
           View audit history
         </a>
-        <div>
-          Last daily check: 7 Nov 2026
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10B981', display: 'inline-block' }} />
+            Last expiry check: {lastCheckAt
+              ? lastCheckAt.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+              : 'Checking…'}
+          </span>
+          <button
+            type="button"
+            onClick={loadCompliance}
+            style={{ background: 'none', border: '1px solid #CBD5E1', borderRadius: '6px', padding: '3px 10px', fontSize: '12px', fontWeight: 600, color: '#0D9488', cursor: 'pointer' }}
+          >
+            Run check now
+          </button>
         </div>
       </div>
 
@@ -1151,9 +1205,9 @@ const Compliance = () => {
           <div className="card mb-md" style={{ background: '#f8fafc', padding: '16px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
             <div className="flex justify-between items-center mb-sm">
               <label style={{ margin: 0, fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Users size={16} className="text-primary" /> Target Assignment (Link to Teams or Groups)
+                <Users size={16} className="text-primary" /> Target Assignment (Club, Teams / Groups, or Individuals)
               </label>
-              <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8, gap: 4 }}>
+              <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8, gap: 4, flexWrap: 'wrap' }}>
                 <button 
                   type="button"
                   style={{
@@ -1186,8 +1240,113 @@ const Compliance = () => {
                 >
                   Specific Teams / Groups
                 </button>
+                <button 
+                  type="button"
+                  style={{
+                    border: 'none',
+                    background: formState.targetType === 'individuals' ? 'var(--primary)' : 'transparent',
+                    color: formState.targetType === 'individuals' ? '#fff' : 'var(--text-secondary)',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    padding: '5px 12px',
+                    borderRadius: 6,
+                    cursor: 'pointer'
+                  }}
+                  onClick={() => setFormState({ ...formState, targetType: 'individuals' })}
+                >
+                  Individuals
+                </button>
               </div>
             </div>
+
+            {formState.targetType === 'individuals' && (
+              <div style={{ marginTop: '12px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
+                  Search &amp; Select Individuals ({(formState.targetUserIds || []).length} selected)
+                </label>
+                {(formState.targetUserIds || []).length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                    {(formState.targetUserIds || []).map(uid => {
+                      const person = members.find(m => m.id === uid || m.uid === uid);
+                      return (
+                        <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', borderRadius: '999px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>
+                          {person ? `${person.name} (${person.roleLabel})` : uid}
+                          <button
+                            type="button"
+                            onClick={() => setFormState(f => ({ ...f, targetUserIds: (f.targetUserIds || []).filter(id => id !== uid) }))}
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#047857', fontWeight: 800, lineHeight: 1 }}
+                            aria-label="Remove person"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder="Search people by name, role, or team…"
+                  value={individualSearch}
+                  onChange={e => setIndividualSearch(e.target.value)}
+                  style={{ marginBottom: '8px' }}
+                />
+                <div style={{ maxHeight: '200px', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: '8px', background: '#ffffff' }}>
+                  {members
+                    .filter(m => {
+                      const q = individualSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return m.name.toLowerCase().includes(q) || m.roleLabel.toLowerCase().includes(q) || m.teamLabel.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
+                    })
+                    .map(m => {
+                      const targetId = m.uid || m.id;
+                      const isChecked = (formState.targetUserIds || []).includes(targetId) || (formState.targetUserIds || []).includes(m.id);
+                      return (
+                        <label
+                          key={m.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            padding: '8px 12px',
+                            borderBottom: '1px solid #F1F5F9',
+                            cursor: 'pointer',
+                            background: isChecked ? '#F0FDF4' : 'transparent',
+                            margin: 0
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {
+                                setFormState(f => {
+                                  const curr = f.targetUserIds || [];
+                                  const next = isChecked
+                                    ? curr.filter(id => id !== targetId && id !== m.id)
+                                    : [...curr, targetId];
+                                  return { ...f, targetUserIds: next };
+                                });
+                              }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>{m.name}</div>
+                              <div style={{ fontSize: '11px', color: '#64748B' }}>{m.roleLabel} • {m.teamLabel}</div>
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  {members.length === 0 && (
+                    <div style={{ padding: '14px', textAlign: 'center', fontSize: '12px', color: '#64748B' }}>
+                      No club members found.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {formState.targetType === 'specific' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginTop: '12px' }}>

@@ -109,11 +109,13 @@ export default function EventsPage() {
     }
   }, [selectedClubId]);
 
-  const filtered = events.filter(e =>
-    e.title?.toLowerCase().includes(search.toLowerCase()) ||
-    e.location?.toLowerCase().includes(search.toLowerCase()) ||
-    e.assignedGroupName?.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = !search.trim()
+    ? events
+    : events.filter(e =>
+        (e.title || '').toLowerCase().includes(search.toLowerCase()) ||
+        (e.location || '').toLowerCase().includes(search.toLowerCase()) ||
+        (e.assignedGroupName || '').toLowerCase().includes(search.toLowerCase())
+      );
 
   const getWeekdayIndex = (dateStr) => {
     if (!dateStr) return null;
