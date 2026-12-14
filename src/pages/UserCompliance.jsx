@@ -129,18 +129,26 @@ export default function UserCompliance() {
     };
   }, [viewingTarget, user, profile, clubMemberRecord, myRoles, myTeams, childrenList, teams]);
 
-  // Standard requirements list for active role / team / individual assignment
+  // Standard requirements list for active role / team / group / individual assignment
   const requirementsList = useMemo(() => {
     const myIds = new Set([user?.uid, clubMemberRecord?.id, clubMemberRecord?.uid].filter(Boolean));
     const myTeamIds = new Set(myTeams.map(t => t.id));
+    const myGroupIds = new Set([
+      ...(Array.isArray(clubMemberRecord?.groupIds) ? clubMemberRecord.groupIds : []),
+      ...groups.filter(g => Array.isArray(g.memberIds) && (g.memberIds.includes(user?.uid) || (clubMemberRecord && g.memberIds.includes(clubMemberRecord.id)))).map(g => g.id)
+    ]);
     const applicableForms = forms.filter(f => {
       if (f.targetType === 'individuals') {
         return (f.targetUserIds || []).some(id => myIds.has(id));
       }
       if (f.targetType === 'specific') {
-        const teamMatch = (f.targetTeamIds || []).some(id => myTeamIds.has(id));
-        const roleMatch = (f.targetRoles || []).some(r => myRoles.includes(r));
-        return teamMatch || roleMatch;
+        const hasTargets = (f.targetTeamIds?.length || 0) > 0 || (f.targetGroupIds?.length || 0) > 0;
+        if (hasTargets) {
+          const teamMatch = (f.targetTeamIds || []).some(id => myTeamIds.has(id));
+          const groupMatch = (f.targetGroupIds || []).some(id => myGroupIds.has(id));
+          return teamMatch || groupMatch;
+        }
+        return (f.targetRoles || []).some(r => myRoles.includes(r));
       }
       return f.targetType === 'all' || (f.targetRoles || []).some(r => myRoles.includes(r));
     });
@@ -159,7 +167,7 @@ export default function UserCompliance() {
       if (merged.length > 0) return merged;
     }
     return DEFAULT_VOLUNTEER_CHECKLIST;
-  }, [forms, myRoles, myTeams, user, clubMemberRecord]);
+  }, [forms, groups, myRoles, myTeams, user, clubMemberRecord]);
 
   // Normalize compliance requirement labels for reliable matching across Admin & User records
   const normalizeReqKey = (val) => {

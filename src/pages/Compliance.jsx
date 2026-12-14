@@ -343,6 +343,9 @@ const Compliance = () => {
       if (!r.name?.trim()) return alert('All requirement items in the spreadsheet must have a title.');
     }
 
+    if (formState.targetType === 'individuals' && (!formState.targetUserIds || formState.targetUserIds.length === 0)) {
+      return alert('Please select at least one individual for this compliance form.');
+    }
     setIsUpdating(true);
     try {
       const payload = {
@@ -1069,12 +1072,27 @@ const Compliance = () => {
               <div className="flex gap-md" style={{ flexWrap: 'wrap' }}>
                 <div>
                   <strong style={{ fontSize: '13px' }}>Target Scope: </strong>
-                  {viewingForm.targetType === 'all' || (!viewingForm.targetTeamIds?.length && !viewingForm.targetGroupIds?.length) ? (
+                  {viewingForm.targetType === 'individuals' ? (
+                    <span className="badge badge-warning">Individuals ({(viewingForm.targetUserIds || []).length})</span>
+                  ) : viewingForm.targetType === 'all' || (!viewingForm.targetTeamIds?.length && !viewingForm.targetGroupIds?.length) ? (
                     <span className="badge badge-success">Entire Club</span>
                   ) : (
-                    <span className="badge badge-info">Specific Teams & Groups</span>
+                    <span className="badge badge-info">Specific Teams &amp; Groups</span>
                   )}
                 </div>
+                {viewingForm.targetType === 'individuals' && viewingForm.targetUserIds?.length > 0 && (
+                  <div>
+                    <strong style={{ fontSize: '13px' }}>Individuals: </strong>
+                    {viewingForm.targetUserIds.map(id => {
+                      const person = members.find(m => m.id === id || m.uid === id);
+                      return (
+                        <span key={id} className="badge badge-default" style={{ marginRight: '4px' }}>
+                          {person ? `${person.name} (${person.roleLabel})` : id}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
                 {viewingForm.targetTeamIds?.length > 0 && (
                   <div>
                     <strong style={{ fontSize: '13px' }}>Teams: </strong>
