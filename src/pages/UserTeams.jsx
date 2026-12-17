@@ -892,7 +892,7 @@ export default function UserTeams() {
                       </>
                     ) : (
                       <div style={{ fontSize: '13px', color: '#64748B', fontStyle: 'italic', padding: '8px 0' }}>
-                        No upcoming matches scheduled.
+                        Off-season — upcoming fixtures will appear here once the next draw is published.
                       </div>
                     )}
                   </div>
@@ -977,7 +977,7 @@ export default function UserTeams() {
                       </>
                     ) : (
                       <div style={{ fontSize: '13px', color: '#64748B', fontStyle: 'italic', padding: '8px 0' }}>
-                        No upcoming matches to RSVP for.
+                        Off-season — match RSVPs will open once upcoming fixtures are published.
                       </div>
                     )}
                   </div>

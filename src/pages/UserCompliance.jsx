@@ -129,8 +129,8 @@ export default function UserCompliance() {
     };
   }, [viewingTarget, user, profile, clubMemberRecord, myRoles, myTeams, childrenList, teams]);
 
-  // Standard requirements list for active role / team / group / individual assignment
-  const requirementsList = useMemo(() => {
+  // Applicable forms grouped by their actual form title
+  const applicableFormGroups = useMemo(() => {
     const myIds = new Set([user?.uid, clubMemberRecord?.id, clubMemberRecord?.uid].filter(Boolean));
     const myTeamIds = new Set(myTeams.map(t => t.id));
     const myGroupIds = new Set([
@@ -138,6 +138,7 @@ export default function UserCompliance() {
       ...groups.filter(g => Array.isArray(g.memberIds) && (g.memberIds.includes(user?.uid) || (clubMemberRecord && g.memberIds.includes(clubMemberRecord.id)))).map(g => g.id)
     ]);
     const applicableForms = forms.filter(f => {
+      if (f.isDeleted) return false;
       if (f.targetType === 'individuals') {
         return (f.targetUserIds || []).some(id => myIds.has(id));
       }
@@ -152,21 +153,23 @@ export default function UserCompliance() {
       }
       return f.targetType === 'all' || (f.targetRoles || []).some(r => myRoles.includes(r));
     });
-    if (applicableForms.length > 0) {
-      const merged = [];
-      const seen = new Set();
-      applicableForms.forEach(f => {
-        (f.requirements || []).forEach(r => {
-          const key = String(r.name || '').trim().toLowerCase();
-          if (key && !seen.has(key)) {
-            seen.add(key);
-            merged.push(r);
-          }
-        });
-      });
-      if (merged.length > 0) return merged;
-    }
-    return DEFAULT_VOLUNTEER_CHECKLIST;
+
+    const validGroups = applicableForms
+      .filter(f => Array.isArray(f.requirements) && f.requirements.length > 0)
+      .map(f => ({
+        id: f.id,
+        title: f.title || 'Compliance Form',
+        description: f.description || '',
+        requirements: f.requirements,
+      }));
+
+    if (validGroups.length > 0) return validGroups;
+    return [{
+      id: 'default-volunteers',
+      title: 'Team Volunteers Checklist',
+      description: '',
+      requirements: DEFAULT_VOLUNTEER_CHECKLIST,
+    }];
   }, [forms, groups, myRoles, myTeams, user, clubMemberRecord]);
 
   // Normalize compliance requirement labels for reliable matching across Admin & User records
@@ -174,14 +177,32 @@ export default function UserCompliance() {
     const s = String(val || '').trim().toLowerCase();
     if (!s) return '';
     if (s.includes('wwcc') || s.includes('working with children') || s.includes('blue card')) return 'wwcc';
+    if (s.includes('cpr') && s.includes('first aid')) return 'cpr_firstaid';
     if (s.includes('cpr')) return 'cpr';
     if (s.includes('first aid')) return 'firstaid';
     if (s.includes('volunteer') || s.includes('code of conduct')) return 'volunteer';
     return s.replace(/[^a-z0-9]/g, '');
   };
 
-  // Compute status for each requirement using the exact same compliance records as Admin
-  const computedRequirements = useMemo(() => {
+  // Deduplicate submissions per document type so a newer Current/Pending submission replaces an older Expired one
+  const statusRank = (status) => {
+    if (status === 'Current') return 5;
+    if (status === 'Pending review') return 4;
+    if (status === 'Expiring soon') return 3;
+    if (status === 'Rejected') return 2;
+    if (status === 'Expired') return 1;
+    return 0;
+  };
+
+  const toMillisSafe = (val) => {
+    if (!val) return 0;
+    if (typeof val?.toMillis === 'function') return val.toMillis();
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? 0 : d.getTime();
+  };
+
+  // Compute grouped forms with deduplicated requirement statuses
+  const { computedFormGroups, computedRequirements } = useMemo(() => {
     const subjectIds = new Set(
       viewingTarget === 'me'
         ? [user?.uid, clubMemberRecord?.id, clubMemberRecord?.uid, clubMemberRecord?.userId].filter(Boolean)
@@ -206,46 +227,86 @@ export default function UserCompliance() {
       return Boolean(recName && subjectNames.has(recName));
     });
 
-    const usedSubIds = new Set();
-    const mapped = requirementsList.map(req => {
-      const reqKey = normalizeReqKey(req.name || req.fullName);
-      const sub = subjectSubs.find(s => {
-        const docLabel = s.document || s.requirement || s.requirementName || s.formTitle || s.title || s.type || '';
-        const docKey = normalizeReqKey(docLabel);
-        return (docKey && reqKey && docKey === reqKey) ||
-          String(docLabel).trim().toLowerCase() === String(req.name || '').trim().toLowerCase();
-      });
-      if (sub?.id) usedSubIds.add(sub.id);
-
-      const status = complianceService.calculateStatus(sub, req);
-      return {
-        ...req,
-        submission: sub,
-        computedStatus: status,
-        expiryDate: sub?.expiryDate || sub?.expiry || null,
-        submittedAt: sub?.submittedAt || null
-      };
+    // Keep only the single best/newest submission per normalized document key
+    const bestSubByKey = new Map();
+    subjectSubs.forEach(sub => {
+      const docLabel = sub.document || sub.requirement || sub.requirementName || sub.formTitle || sub.title || sub.type || '';
+      const key = normalizeReqKey(docLabel) || sub.id;
+      const status = complianceService.calculateStatus(sub, sub);
+      const existing = bestSubByKey.get(key);
+      if (!existing) {
+        bestSubByKey.set(key, { sub, status, docLabel, key });
+      } else {
+        const rankNew = statusRank(status);
+        const rankOld = statusRank(existing.status);
+        const timeNew = Math.max(toMillisSafe(sub.submittedAt), toMillisSafe(sub.expiryDate || sub.expiry));
+        const timeOld = Math.max(toMillisSafe(existing.sub.submittedAt), toMillisSafe(existing.sub.expiryDate || existing.sub.expiry));
+        if (rankNew > rankOld || (rankNew === rankOld && timeNew > timeOld)) {
+          bestSubByKey.set(key, { sub, status, docLabel, key });
+        }
+      }
     });
 
-    // Include any extra club compliance records belonging to this person not covered by the default list
-    subjectSubs.forEach(sub => {
-      if (sub?.id && usedSubIds.has(sub.id)) return;
-      const docName = sub.document || sub.requirement || sub.requirementName || sub.formTitle || sub.title || 'Compliance Document';
-      mapped.push({
-        id: `extra-${sub.id}`,
+    const coveredKeys = new Set();
+    const flatAll = [];
+
+    const groupsOut = applicableFormGroups.map(group => {
+      const reqs = group.requirements.map(req => {
+        const reqKey = normalizeReqKey(req.name || req.fullName);
+        let match = bestSubByKey.get(reqKey);
+        if (!match && reqKey === 'cpr_firstaid') {
+          match = bestSubByKey.get('cpr') || bestSubByKey.get('firstaid');
+        }
+        if (!match && (reqKey === 'cpr' || reqKey === 'firstaid')) {
+          match = bestSubByKey.get('cpr_firstaid');
+        }
+        if (match) coveredKeys.add(match.key);
+        const sub = match?.sub || null;
+        const status = complianceService.calculateStatus(sub, req);
+        const item = {
+          ...req,
+          submission: sub,
+          computedStatus: status,
+          expiryDate: sub?.expiryDate || sub?.expiry || null,
+          submittedAt: sub?.submittedAt || null
+        };
+        flatAll.push(item);
+        return item;
+      });
+      return { ...group, requirements: reqs };
+    });
+
+    // Any remaining deduplicated club documents not covered by an assigned form
+    const extraReqs = [];
+    bestSubByKey.forEach((entry, key) => {
+      if (coveredKeys.has(key)) return;
+      const docName = entry.docLabel || 'Compliance Document';
+      const item = {
+        id: `extra-${entry.sub.id}`,
         name: docName,
         fullName: docName,
-        type: sub.type || 'Certificate',
-        expiryRequired: Boolean(sub.expiryDate || sub.expiry),
-        submission: sub,
-        computedStatus: complianceService.calculateStatus(sub, sub),
-        expiryDate: sub?.expiryDate || sub?.expiry || null,
-        submittedAt: sub?.submittedAt || null
-      });
+        type: entry.sub.type || 'Certificate',
+        expiryRequired: Boolean(entry.sub.expiryDate || entry.sub.expiry),
+        submission: entry.sub,
+        computedStatus: entry.status,
+        expiryDate: entry.sub?.expiryDate || entry.sub?.expiry || null,
+        submittedAt: entry.sub?.submittedAt || null
+      };
+      extraReqs.push(item);
+      flatAll.push(item);
     });
 
-    return mapped;
-  }, [requirementsList, submissions, viewingTarget, user, profile, clubMemberRecord, childrenList, activeSubject]);
+    if (extraReqs.length > 0) {
+      groupsOut.push({
+        id: 'other-club-docs',
+        title: 'Other Submitted Documents',
+        description: 'Additional compliance records on file for your profile',
+        requirements: extraReqs,
+      });
+    }
+
+    return { computedFormGroups: groupsOut, computedRequirements: flatAll };
+  }, [applicableFormGroups, submissions, viewingTarget, user, profile, clubMemberRecord, childrenList, activeSubject]);
 
   // Summary counts (Concept badges: Current, Pending, Expiring soon, Action required)
   const stats = useMemo(() => {
@@ -351,128 +412,147 @@ export default function UserCompliance() {
       {/* Main Grid: Checklist Card on Left + Side Notification Widget on Right */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: '24px', alignItems: 'start' }}>
         
-        {/* Left Column: Checklist Card */}
-        <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-          
-          <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
-            Team Volunteers Checklist
-          </h3>
+        {/* Left Column: Checklist Cards grouped by each assigned Form Title */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {computedFormGroups.map(group => {
+            let gCurrent = 0, gPending = 0, gExpiring = 0, gAction = 0;
+            group.requirements.forEach(r => {
+              if (r.computedStatus === 'Current') gCurrent++;
+              else if (r.computedStatus === 'Pending review') gPending++;
+              else if (r.computedStatus === 'Expiring soon') gExpiring++;
+              else gAction++;
+            });
 
-          {/* 4 Summary Stat Pills (Image 6) */}
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 700, background: '#F0FDF4', color: '#16A34A', border: '1px solid #BBF7D0', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Clock size={13} /> {stats.current} current
-            </span>
-            <span style={{ fontSize: '12px', fontWeight: 700, background: '#FEF3C7', color: '#D97706', border: '1px solid #FDE68A', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <User size={13} /> {stats.pending} pending
-            </span>
-            <span style={{ fontSize: '12px', fontWeight: 700, background: '#FFFBEB', color: '#B45309', border: '1px solid #FCD34D', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Clock size={13} /> {stats.expiring} expiring soon
-            </span>
-            <span style={{ fontSize: '12px', fontWeight: 700, background: '#FEF2F2', color: '#DC2626', border: '1px solid #FCA5A5', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <AlertCircle size={13} /> {stats.actionRequired} action required
-            </span>
-          </div>
+            return (
+              <div key={group.id} style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+                <div style={{ marginBottom: '16px' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0F172A' }}>
+                    {group.title}
+                  </h3>
+                  {group.description && (
+                    <p style={{ margin: '4px 0 0', fontSize: '12px', color: '#64748B' }}>
+                      {group.description}
+                    </p>
+                  )}
+                </div>
 
-          {/* Requirements Table */}
-          <table style={{ width: '100%', borderCollapse: 'collapse', margin: 0 }}>
-            <thead>
-              <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', textAlign: 'left', fontSize: '11px', textTransform: 'uppercase', color: '#64748B' }}>
-                <th style={{ padding: '12px 14px' }}>Requirement</th>
-                <th style={{ padding: '12px 14px' }}>Status</th>
-                <th style={{ padding: '12px 14px' }}>Date</th>
-                <th style={{ padding: '12px 14px', textAlign: 'right' }}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {computedRequirements.map(req => {
-                const isCurrent = req.computedStatus === 'Current';
-                const isExpiring = req.computedStatus === 'Expiring soon';
-                const isPending = req.computedStatus === 'Pending review';
-                const isActionReq = req.computedStatus === 'Missing' || req.computedStatus === 'Expired' || req.computedStatus === 'Rejected';
+                {/* 4 Summary Stat Pills */}
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px' }}>
+                  <span style={{ fontSize: '12px', fontWeight: 700, background: '#F0FDF4', color: '#16A34A', border: '1px solid #BBF7D0', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Clock size={13} /> {gCurrent} current
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, background: '#FEF3C7', color: '#D97706', border: '1px solid #FDE68A', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <User size={13} /> {gPending} pending
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, background: '#FFFBEB', color: '#B45309', border: '1px solid #FCD34D', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <Clock size={13} /> {gExpiring} expiring soon
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, background: '#FEF2F2', color: '#DC2626', border: '1px solid #FCA5A5', padding: '6px 12px', borderRadius: '10px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <AlertCircle size={13} /> {gAction} action required
+                  </span>
+                </div>
 
-                return (
-                  <tr key={req.name} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                    <td style={{ padding: '14px 14px', fontWeight: 700, fontSize: '13px', color: '#0F172A' }}>
-                      {req.name}
-                    </td>
+                {/* Requirements Table */}
+                <table style={{ width: '100%', borderCollapse: 'collapse', margin: 0 }}>
+                  <thead>
+                    <tr style={{ background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', textAlign: 'left', fontSize: '11px', textTransform: 'uppercase', color: '#64748B' }}>
+                      <th style={{ padding: '12px 14px' }}>Requirement</th>
+                      <th style={{ padding: '12px 14px' }}>Status</th>
+                      <th style={{ padding: '12px 14px' }}>Date</th>
+                      <th style={{ padding: '12px 14px', textAlign: 'right' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {group.requirements.map((req, rIdx) => {
+                      const isCurrent = req.computedStatus === 'Current';
+                      const isExpiring = req.computedStatus === 'Expiring soon';
+                      const isPending = req.computedStatus === 'Pending review';
+                      const isActionReq = req.computedStatus === 'Missing' || req.computedStatus === 'Expired' || req.computedStatus === 'Rejected';
 
-                    <td style={{ padding: '14px 14px' }}>
-                      {isCurrent && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#16A34A', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <CheckCircle2 size={13} color="#16A34A" /> Current
-                        </span>
-                      )}
-                      {isExpiring && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#D97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Clock size={13} color="#D97706" /> Expiring soon
-                        </span>
-                      )}
-                      {isPending && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#D97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <Clock size={13} color="#D97706" /> Pending review
-                        </span>
-                      )}
-                      {isActionReq && (
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#DC2626', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <AlertCircle size={13} color="#DC2626" /> {req.computedStatus}
-                        </span>
-                      )}
-                    </td>
+                      return (
+                        <tr key={`${group.id}-${req.name}-${rIdx}`} style={{ borderBottom: '1px solid #F1F5F9' }}>
+                          <td style={{ padding: '14px 14px', fontWeight: 700, fontSize: '13px', color: '#0F172A' }}>
+                            {req.name}
+                          </td>
 
-                    <td style={{ padding: '14px 14px', fontSize: '12px', color: '#64748B' }}>
-                      {req.expiryDate ? `Expires ${req.expiryDate}` : req.submittedAt ? `Submitted recently` : 'No submission'}
-                    </td>
+                          <td style={{ padding: '14px 14px' }}>
+                            {isCurrent && (
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#16A34A', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <CheckCircle2 size={13} color="#16A34A" /> Current
+                              </span>
+                            )}
+                            {isExpiring && (
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#D97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <Clock size={13} color="#D97706" /> Expiring soon
+                              </span>
+                            )}
+                            {isPending && (
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#D97706', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <Clock size={13} color="#D97706" /> Pending review
+                              </span>
+                            )}
+                            {isActionReq && (
+                              <span style={{ fontSize: '11px', fontWeight: 700, color: '#DC2626', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <AlertCircle size={13} color="#DC2626" /> {req.computedStatus}
+                              </span>
+                            )}
+                          </td>
 
-                    <td style={{ padding: '14px 14px', textAlign: 'right' }}>
-                      {isCurrent && (
-                        <button
-                          onClick={() => setViewingSub(req.submission || { requirementName: req.name, status: 'Approved', expiry: req.expiryDate, submittedAt: req.submittedAt })}
-                          className="btn btn-outline"
-                          style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px' }}
-                        >
-                          View
-                        </button>
-                      )}
-                      {isExpiring && (
-                        <button
-                          onClick={() => { setActiveReq(req); setExpiryDate(req.expiryDate || ''); }}
-                          className="btn btn-primary"
-                          style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px', background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal }}
-                        >
-                          Renew
-                        </button>
-                      )}
-                      {isPending && (
-                        <button
-                          onClick={() => setViewingSub(req.submission || { requirementName: req.name, status: 'Pending', expiry: req.expiryDate, submittedAt: req.submittedAt })}
-                          className="btn btn-outline"
-                          style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px' }}
-                        >
-                          View submission
-                        </button>
-                      )}
-                      {isActionReq && (
-                        <button
-                          onClick={() => { setActiveReq(req); setExpiryDate(''); }}
-                          className="btn btn-primary"
-                          style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px', background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal }}
-                        >
-                          Upload
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          <td style={{ padding: '14px 14px', fontSize: '12px', color: '#64748B' }}>
+                            {req.expiryDate ? `Expires ${req.expiryDate}` : req.submittedAt ? `Submitted recently` : 'No submission'}
+                          </td>
 
-          {/* Footer Allowed Formats note */}
-          <div style={{ marginTop: '20px', fontSize: '11px', color: '#94A3B8', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Upload size={12} /> PDF, JPG or PNG • Up to 10MB • Camera or file
-          </div>
+                          <td style={{ padding: '14px 14px', textAlign: 'right' }}>
+                            {isCurrent && (
+                              <button
+                                onClick={() => setViewingSub(req.submission || { requirementName: req.name, status: 'Approved', expiry: req.expiryDate, submittedAt: req.submittedAt })}
+                                className="btn btn-outline"
+                                style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px' }}
+                              >
+                                View
+                              </button>
+                            )}
+                            {isExpiring && (
+                              <button
+                                onClick={() => { setActiveReq(req); setExpiryDate(req.expiryDate || ''); }}
+                                className="btn btn-primary"
+                                style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px', background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal }}
+                              >
+                                Renew
+                              </button>
+                            )}
+                            {isPending && (
+                              <button
+                                onClick={() => setViewingSub(req.submission || { requirementName: req.name, status: 'Pending', expiry: req.expiryDate, submittedAt: req.submittedAt })}
+                                className="btn btn-outline"
+                                style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px' }}
+                              >
+                                View submission
+                              </button>
+                            )}
+                            {isActionReq && (
+                              <button
+                                onClick={() => { setActiveReq(req); setExpiryDate(''); }}
+                                className="btn btn-primary"
+                                style={{ padding: '5px 14px', fontSize: '12px', borderRadius: '8px', background: DESIGN_TOKENS.primaryTeal, borderColor: DESIGN_TOKENS.primaryTeal }}
+                              >
+                                Upload
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
 
+                {/* Footer Allowed Formats note */}
+                <div style={{ marginTop: '20px', fontSize: '11px', color: '#94A3B8', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Upload size={12} /> PDF, JPG or PNG • Up to 10MB • Camera or file
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         {/* Right Column: Side Card Update Widget */}

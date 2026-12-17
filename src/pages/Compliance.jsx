@@ -150,6 +150,9 @@ const Compliance = () => {
         const data = d.data();
         const name = data.displayName || data.name || data.fullName || [data.firstName, data.lastName].filter(Boolean).join(' ') || data.email || d.id;
         const rolesArr = Array.isArray(data.roles) && data.roles.length > 0 ? data.roles : (data.role ? [data.role] : ['Member']);
+        const shortRoleLabel = rolesArr.length > 3
+          ? `${rolesArr.slice(0, 3).join(', ')} +${rolesArr.length - 3}`
+          : rolesArr.join(', ');
         const memberTeamIds = new Set(Array.isArray(data.teamIds) ? data.teamIds : (data.teamId ? [data.teamId] : []));
         loadedTeams.forEach(t => {
           if (Array.isArray(t.memberIds) && (t.memberIds.includes(d.id) || (data.uid && t.memberIds.includes(data.uid)))) {
@@ -162,7 +165,8 @@ const Compliance = () => {
           uid: data.uid || data.userId || d.id,
           name,
           email: data.email || '',
-          roleLabel: rolesArr.join(', '),
+          roleLabel: shortRoleLabel,
+          fullRoleLabel: rolesArr.join(', '),
           teamLabel: teamNames.length > 0 ? teamNames.join(', ') : 'No team',
         };
       }));
@@ -1223,14 +1227,14 @@ const Compliance = () => {
           <div className="card mb-md" style={{ background: '#f8fafc', padding: '16px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
             <div className="flex justify-between items-center mb-sm">
               <label style={{ margin: 0, fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Users size={16} className="text-primary" /> Target Assignment (Club, Teams / Groups, or Individuals)
+                <Users size={16} style={{ color: '#0D9488' }} /> Who needs to do this?
               </label>
               <div style={{ display: 'flex', background: '#e2e8f0', padding: 3, borderRadius: 8, gap: 4, flexWrap: 'wrap' }}>
                 <button 
                   type="button"
                   style={{
                     border: 'none',
-                    background: formState.targetType === 'all' ? 'var(--primary)' : 'transparent',
+                    background: formState.targetType === 'all' ? '#0D9488' : 'transparent',
                     color: formState.targetType === 'all' ? '#fff' : 'var(--text-secondary)',
                     fontWeight: 700,
                     fontSize: 12,
@@ -1246,7 +1250,7 @@ const Compliance = () => {
                   type="button"
                   style={{
                     border: 'none',
-                    background: formState.targetType === 'specific' ? 'var(--primary)' : 'transparent',
+                    background: formState.targetType === 'specific' ? '#0D9488' : 'transparent',
                     color: formState.targetType === 'specific' ? '#fff' : 'var(--text-secondary)',
                     fontWeight: 700,
                     fontSize: 12,
@@ -1262,7 +1266,7 @@ const Compliance = () => {
                   type="button"
                   style={{
                     border: 'none',
-                    background: formState.targetType === 'individuals' ? 'var(--primary)' : 'transparent',
+                    background: formState.targetType === 'individuals' ? '#0D9488' : 'transparent',
                     color: formState.targetType === 'individuals' ? '#fff' : 'var(--text-secondary)',
                     fontWeight: 700,
                     fontSize: 12,
@@ -1280,19 +1284,22 @@ const Compliance = () => {
             {formState.targetType === 'individuals' && (
               <div style={{ marginTop: '12px' }}>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: '6px' }}>
-                  Search &amp; Select Individuals ({(formState.targetUserIds || []).length} selected)
+                  Select people ({(formState.targetUserIds || []).length} selected)
                 </label>
                 {(formState.targetUserIds || []).length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '10px' }}>
                     {(formState.targetUserIds || []).map(uid => {
                       const person = members.find(m => m.id === uid || m.uid === uid);
                       return (
-                        <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', borderRadius: '999px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>
-                          {person ? `${person.name} (${person.roleLabel})` : uid}
+                        <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#F0FDFA', border: '1px solid #99F6E4', color: '#0F766E', borderRadius: '999px', padding: '4px 10px', fontSize: '12px', fontWeight: 600 }}>
+                          <span>{person ? person.name : uid}</span>
+                          {person?.roleLabel && (
+                            <span style={{ fontSize: '11px', fontWeight: 500, color: '#0D9488' }}>({person.roleLabel})</span>
+                          )}
                           <button
                             type="button"
                             onClick={() => setFormState(f => ({ ...f, targetUserIds: (f.targetUserIds || []).filter(id => id !== uid) }))}
-                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#047857', fontWeight: 800, lineHeight: 1 }}
+                            style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#0F766E', fontWeight: 800, lineHeight: 1 }}
                             aria-label="Remove person"
                           >
                             ×
@@ -1315,7 +1322,7 @@ const Compliance = () => {
                     .filter(m => {
                       const q = individualSearch.trim().toLowerCase();
                       if (!q) return true;
-                      return m.name.toLowerCase().includes(q) || m.roleLabel.toLowerCase().includes(q) || m.teamLabel.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
+                      return m.name.toLowerCase().includes(q) || (m.fullRoleLabel || m.roleLabel).toLowerCase().includes(q) || m.teamLabel.toLowerCase().includes(q) || m.email.toLowerCase().includes(q);
                     })
                     .map(m => {
                       const targetId = m.uid || m.id;
@@ -1331,7 +1338,7 @@ const Compliance = () => {
                             padding: '8px 12px',
                             borderBottom: '1px solid #F1F5F9',
                             cursor: 'pointer',
-                            background: isChecked ? '#F0FDF4' : 'transparent',
+                            background: isChecked ? '#F0FDFA' : 'transparent',
                             margin: 0
                           }}
                         >
@@ -1339,6 +1346,7 @@ const Compliance = () => {
                             <input
                               type="checkbox"
                               checked={isChecked}
+                              style={{ accentColor: '#0D9488' }}
                               onChange={() => {
                                 setFormState(f => {
                                   const curr = f.targetUserIds || [];
@@ -1399,8 +1407,8 @@ const Compliance = () => {
             <div className="flex justify-between items-center mb-sm">
               <div>
                 <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <ListChecks size={18} className="text-primary" />
-                  Compliance Requirements Spreadsheet (List of Things Needed)
+                  <ListChecks size={18} style={{ color: '#0D9488' }} />
+                  What's needed
                 </h4>
                 <p className="text-muted text-xs" style={{ margin: '2px 0 0 0' }}>
                   List all documents, certificates, and check items that staff, coaches, or players must submit.
@@ -1519,7 +1527,12 @@ const Compliance = () => {
           {/* Form Actions */}
           <div className="form-actions" style={{ marginTop: '24px' }}>
             <button className="btn btn-outline" onClick={() => setShowFormModal(false)}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleSaveForm} disabled={isUpdating}>
+            <button
+              className="btn btn-primary"
+              onClick={handleSaveForm}
+              disabled={isUpdating}
+              style={{ background: '#0D9488', borderColor: '#0D9488' }}
+            >
               {isUpdating ? 'Saving...' : editingFormId ? 'Save Changes' : 'Create Compliance Form'}
             </button>
           </div>

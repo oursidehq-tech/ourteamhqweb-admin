@@ -282,7 +282,11 @@ export default function UserNotifications() {
     }
   };
 
-  useEffect(() => { fetchNotifications(); }, [selectedClubId, user?.uid, profile?.displayName]);
+  useEffect(() => {
+    if (!clubLoading && selectedClubId) {
+      fetchNotifications();
+    }
+  }, [clubLoading, selectedClubId, user?.uid, profile?.displayName]);
 
   // Combine Firestore notifications + live club alerts (zero seeded demo items)
   const allItems = useMemo(() => {
@@ -744,6 +748,14 @@ export default function UserNotifications() {
           </div>
         );
       })}
+
+      {loading && filtered.length === 0 && (
+        <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '44px 24px', textAlign: 'center' }}>
+          <RefreshCw size={28} className="animate-spin" style={{ color: '#0D9488', marginBottom: '10px' }} />
+          <h4 style={{ margin: '0 0 6px 0', color: '#111827' }}>Loading notifications…</h4>
+          <p style={{ margin: 0, fontSize: '13px', color: '#6B7280' }}>Checking your compliance, fixture, and duty updates.</p>
+        </div>
+      )}
 
       {filtered.length === 0 && !loading && (
         <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #E5E7EB', padding: '48px 24px', textAlign: 'center' }}>

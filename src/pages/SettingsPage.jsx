@@ -191,11 +191,11 @@ export default function SettingsPage() {
             <table style={{ width: '100%' }}>
               <tbody>
                 <tr><td style={{ fontWeight: 600, paddingRight: 16 }}>Platform</td><td>OurSideHQ Platform</td></tr>
-                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.3.0</td></tr>
+                <tr><td style={{ fontWeight: 600 }}>Version</td><td>1.4.0</td></tr>
                 <tr>
                   <td style={{ fontWeight: 600, verticalAlign: 'top' }}>Release Notes</td>
                   <td style={{ fontSize: 13, color: '#475569' }}>
-                    <strong>v1.3.0</strong> — Added Individuals target picker (searchable by name, role &amp; team) to Compliance Forms, live Compliance expiry check timestamp &amp; manual trigger, fixed User Space venue dash encoding, eliminated Landing Page sign-in flash on load, and updated Settings Role Hierarchy wording.
+                    <strong>v1.4.0</strong> — Grouped User Space My Compliance items under each form's actual title, deduplicated renewed WWCC records so expired copies are replaced automatically, fixed Notifications initial auto-load, polished off-season Next Match messaging, and tidied the Compliance Individuals picker with shortened role tags, plain headings, and #0D9488 teal controls.
                   </td>
                 </tr>
                 <tr><td style={{ fontWeight: 600 }}>Backend</td><td>Firebase (Firestore + Auth + Storage)</td></tr>

@@ -997,7 +997,7 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
                   </>
                 ) : (
                   <div style={{ fontSize: '13px', color: '#64748B', fontStyle: 'italic', marginBottom: '16px' }}>
-                    No upcoming matches scheduled.
+                    Off-season — upcoming fixtures will appear here once the next draw is published.
                   </div>
                 )}
 
@@ -1137,9 +1137,14 @@ export default function TeamGroupDetail({ item, itemType, selectedClubId, onClos
             <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '20px', alignItems: 'start' }}>
               {/* Left Column: Team staff appointments */}
               <div style={{ background: '#FFFFFF', border: '1px solid #E2E8F0', borderRadius: '16px', padding: '22px 24px', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
+                <h3 style={{ margin: '0 0 6px 0', fontSize: '15px', fontWeight: 800, color: '#0F172A' }}>
                   Team staff appointments • {STAFF_ROLES.filter(sr => currentItem?.[sr.nameField]).length} of 5 filled
                 </h3>
+                {STAFF_ROLES.filter(sr => currentItem?.[sr.nameField]).length === 0 && (
+                  <p style={{ margin: '0 0 14px 0', fontSize: '12px', color: '#64748B' }}>
+                    Assign a coach, trainer, first aid officer, or manager below to view their live compliance badges (WWCC, Blue Card, CPR, First Aid).
+                  </p>
+                )}
 
                 <table style={{ width: '100%', borderCollapse: 'collapse', margin: '0 0 16px 0' }}>
                   <tbody>
